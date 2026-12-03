@@ -1,0 +1,13 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python virtual environment & bytecode
+.venv/
+__pycache__/
+*.pyc
+
+# Runtime simulation & agent logs
+demo_logs.jsonl
+agent_logs.jsonl
