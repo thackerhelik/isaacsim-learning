@@ -74,6 +74,8 @@ def fetch_enriched_state() -> dict[str, Any]:
         arms_clean[arm_id] = {
             "target_pose": info.get("target_pose") or info.get("pose", "unknown"),
             "jammed": bool(info.get("jammed", False)),
+            "busy": bool(info.get("busy", False)),
+            "ik_success": bool(info.get("ik_success", True)),
         }
 
     cube_pos = _extract_cube_pos(raw)
@@ -81,6 +83,7 @@ def fetch_enriched_state() -> dict[str, Any]:
         "arms": arms_clean,
         "cube_position": cube_pos,
         "cube_zone": classify_cube_zone(cube_pos),
+        "cube_lifted": bool(raw.get("cube_lifted", cube_pos[2] >= 0.09)),
     }
 
 
@@ -103,7 +106,7 @@ def print_ground_truth(state: dict[str, Any] | None = None) -> None:
         print(
             f"[GROUND TRUTH] arm_a={a['target_pose']} (jammed={a['jammed']}) | "
             f"arm_b={b['target_pose']} (jammed={b['jammed']}) | "
-            f"cube={st['cube_position']} ({st['cube_zone']})"
+            f"cube={st['cube_position']} ({st['cube_zone']}, lifted={st['cube_lifted']})"
         )
     except Exception as exc:
         print(f"[GROUND TRUTH ERROR] Could not reach simulator: {exc}")
@@ -378,7 +381,13 @@ def _execute_arm_command(arm_id: Literal["arm_a", "arm_b"], pose: str) -> dict[s
     )
 
     if accepted:
-        time.sleep(MOVE_WAIT_SEC)
+        deadline = time.time() + 10.0
+        time.sleep(0.2)
+        while time.time() < deadline:
+            st = fetch_enriched_state()
+            if not st["arms"][arm_id]["busy"]:
+                break
+            time.sleep(0.15)
 
     return {
         "arm": arm_id,
@@ -411,8 +420,17 @@ def verify_node(state: WorkcellState) -> dict[str, Any]:
     fresh_world = fetch_enriched_state()
     actual_pose = fresh_world["arms"][arm_id]["target_pose"]
     arm_jammed = fresh_world["arms"][arm_id]["jammed"]
+    ik_ok = fresh_world["arms"][arm_id]["ik_success"]
+    cube_lifted = fresh_world["cube_lifted"]
 
-    ok = bool(exec_info["accepted"]) and (actual_pose == expected_pose) and not arm_jammed
+    grasp_ok = (expected_pose != "grasp") or cube_lifted
+    ok = (
+        bool(exec_info["accepted"])
+        and (actual_pose == expected_pose)
+        and not arm_jammed
+        and ik_ok
+        and grasp_ok
+    )
     log_agent_event(
         "step_verified",
         {
@@ -420,15 +438,38 @@ def verify_node(state: WorkcellState) -> dict[str, Any]:
             "expected_pose": expected_pose,
             "actual_pose": actual_pose,
             "jammed": arm_jammed,
+            "ik_success": ik_ok,
+            "cube_lifted": cube_lifted,
             "ok": ok,
         },
     )
 
     if not ok:
-        reason = (
-            f"VERIFICATION FAILED: {arm_id} requested '{expected_pose}' "
-            f"(accepted={exec_info['accepted']}), actual='{actual_pose}', jammed={arm_jammed}."
-        )
+        if not ik_ok:
+            reason = (
+                f"IK FAILED: Cube at {fresh_world['cube_position']} "
+                f"({fresh_world['cube_zone']}) is out of reach for {arm_id}."
+            )
+            print(f"[VERIFY] FAILED -> {reason}")
+            return {
+                "world_state": fresh_world,
+                "safety_status": "replan",
+                "safety_reason": reason,
+                "needs_plan": True,
+                "replan_count": state["replan_count"] + 1,
+                "last_exec": {},
+            }
+
+        if not grasp_ok:
+            reason = (
+                f"GRASP SLIPPED: {arm_id} completed grasp motion but cube remained "
+                f"at z={fresh_world['cube_position'][2]} (lifted=False)."
+            )
+        else:
+            reason = (
+                f"VERIFICATION FAILED: {arm_id} requested '{expected_pose}' "
+                f"(accepted={exec_info['accepted']}), actual='{actual_pose}', jammed={arm_jammed}."
+            )
         print(f"[VERIFY] FAILED -> {reason}")
         return {
             "world_state": fresh_world,
