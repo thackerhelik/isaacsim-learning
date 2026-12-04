@@ -296,15 +296,25 @@ class DemoOverlayHUD:
                     ws = update.get("world_state", {})
                     a = ws.get("arms", {}).get("arm_a", {})
                     b = ws.get("arms", {}).get("arm_b", {})
-                    self.push(
-                        stage="sense",
-                        detail=(
-                            f"SENSE: arm_a={a.get('target_pose')} (jam={a.get('jammed')}) | "
-                            f"arm_b={b.get('target_pose')} (jam={b.get('jammed')}) | "
-                            f"cube_zone={ws.get('cube_zone')}"
-                        ),
-                        tone="info",
-                    )
+                    if not plan:
+                        self.push(
+                            stage="supervisor_plan",
+                            detail=(
+                                f"SUPERVISOR PLANNING... (cube_zone={ws.get('cube_zone')}, "
+                                f"arm_a_jam={a.get('jammed')}, arm_b_jam={b.get('jammed')})"
+                            ),
+                            tone="info",
+                        )
+                    else:
+                        self.push(
+                            stage="sense",
+                            detail=(
+                                f"SENSE: arm_a={a.get('target_pose')} (jam={a.get('jammed')}) | "
+                                f"arm_b={b.get('target_pose')} (jam={b.get('jammed')}) | "
+                                f"cube_zone={ws.get('cube_zone')}"
+                            ),
+                            tone="info",
+                        )
 
                 elif node == "supervisor_plan":
                     plan = update.get("plan", [])
@@ -322,6 +332,7 @@ class DemoOverlayHUD:
                             detail=f"SUPERVISOR PLAN ({len(plan)} steps): {seq}",
                             tone="info",
                         )
+                    time.sleep(1.2)
 
                 elif node == "safety_gate":
                     status = update.get("safety_status")
