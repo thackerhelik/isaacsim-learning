@@ -4,6 +4,11 @@ An industrial-style, closed-loop multi-agent robotics controller orchestrating t
 
 Routine execution stays fast and deterministic, while LLMs handle **global task planning (`supervisor_plan`)** and **per-arm fault diagnosis (`arm_a_diagnose`, `arm_b_diagnose`)** using arm-scoped simulator logs (`demo_logs.jsonl`).
 
+## Demo
+
+https://github.com/user-attachments/assets/0c33d60e-a25a-41b1-b074-fdee0d3082a2
+
+
 ## Architecture
 
 ```mermaid
