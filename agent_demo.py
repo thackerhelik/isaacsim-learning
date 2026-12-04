@@ -40,7 +40,6 @@ PLACE_EXPECTED_ZONE = {
     "place_arm_a_side": "arm_a_side",
     "place_arm_b_side": "arm_b_side",
 }
-MOVE_WAIT_SEC = 2.0
 MAX_REPLANS = 2
 
 
@@ -51,6 +50,35 @@ def log_agent_event(event: str, details: dict[str, Any]) -> None:
     record = {"ts": round(time.time(), 2), "event": event, "details": details}
     with AGENT_LOG.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record) + "\n")
+
+
+def read_arm_sim_logs(arm_id: str, limit: int = 12) -> list[dict[str, Any]]:
+    """Return only recent simulator events relevant to this specific arm."""
+    if not SIM_LOG.exists():
+        return []
+    events: list[dict[str, Any]] = []
+    try:
+        with SIM_LOG.open("r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                details = rec.get("details", {})
+                if details.get("arm") == arm_id or rec.get("event") in (
+                    "sim_reset",
+                    "fault_injected",
+                ):
+                    if rec.get("event") == "fault_injected":
+                        if details.get("type") != "shift_cube" and details.get("arm") != arm_id:
+                            continue
+                    events.append(rec)
+    except OSError:
+        return []
+    return events[-limit:]
 
 
 def classify_cube_zone(pos: list[float]) -> str:
@@ -126,7 +154,7 @@ def print_ground_truth(state: dict[str, Any] | None = None) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Graph State & Structured Planner Contract
+# Graph State & Structured Contracts
 # ---------------------------------------------------------------------------
 PoseName = Literal[
     "home",
@@ -137,6 +165,7 @@ PoseName = Literal[
     "place_arm_a_side",
     "place_arm_b_side",
 ]
+
 
 class PlanStep(TypedDict):
     arm: Literal["arm_a", "arm_b"]
@@ -149,7 +178,7 @@ class WorkcellState(TypedDict):
     plan: list[PlanStep]
     step_index: int
     needs_plan: bool
-    safety_status: Literal["ok", "replan", "deadlock"]
+    safety_status: Literal["ok", "replan", "deadlock", "diagnose"]
     safety_reason: str
     planner_message: str
     last_exec: dict[str, Any]
@@ -157,11 +186,31 @@ class WorkcellState(TypedDict):
     replan_count: int
     operator_action: str
     final_response: str
+    failed_arm: str
+    arm_diagnostics: dict[str, dict[str, Any]]
 
 
 class PlannerStepModel(BaseModel):
     arm: Literal["arm_a", "arm_b"]
     pose: PoseName
+
+
+class ArmDiagnosisModel(BaseModel):
+    fault_category: Literal[
+        "unreachable_ik",
+        "grasp_slip",
+        "place_miss",
+        "hardware_jam",
+        "unknown",
+    ]
+    recurring_fault_count: int = Field(default=1, ge=0)
+    recoverable_by_same_arm: bool
+    recommended_action: Literal[
+        "retry_same_arm",
+        "handoff_other_arm",
+        "escalate_human",
+    ]
+    summary: str
 
 
 class PlannerOutput(BaseModel):
@@ -187,16 +236,19 @@ def build_model() -> ChatOpenAI:
     )
 
 
-def _parse_planner_output(text: str) -> PlannerOutput:
+def _extract_json_block(text: str) -> str:
     cleaned = text.strip()
     fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
     if fence_match:
-        cleaned = fence_match.group(1)
-    else:
-        brace_match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-        if brace_match:
-            cleaned = brace_match.group(0)
-    data = json.loads(cleaned)
+        return fence_match.group(1)
+    brace_match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    if brace_match:
+        return brace_match.group(0)
+    return cleaned
+
+
+def _parse_planner_output(text: str) -> PlannerOutput:
+    data = json.loads(_extract_json_block(text))
     return PlannerOutput.model_validate(data)
 
 
@@ -220,6 +272,7 @@ Strict Rules:
 5. Deadlock Detection: Set "deadlock": true and "plan": [] if (a) a required arm is jammed with no permitted failover, (b) the other arm is jammed inside the shared zone blocking required entry, or (c) the requested arm cannot physically reach the cube's side. Explain clearly in "reason".
 6. Spatial Awareness: If the operator does not specify which arm to use for a pickup, use cube_zone ("arm_a_side" -> arm_a, "arm_b_side" -> arm_b, "center_shared_zone" -> healthy available arm).
 7. No-Op / Status Queries: If no robot movement is needed, return "plan": [], "deadlock": false, and answer concisely in "message".
+8. Specialist Arm Diagnostics: If arm_diagnostics contains a report from arm_a or arm_b, treat its root-cause analysis as authoritative. If recoverable_by_same_arm is false, NEVER retry the exact same failing step on that arm — either fail over to the healthy arm (if the operator allowed failover or did not mandate a specific arm) or immediately set deadlock=true with the specialist's summary as the reason.
 
 Respond with ONLY a single JSON object matching this exact schema:
 {
@@ -227,6 +280,29 @@ Respond with ONLY a single JSON object matching this exact schema:
   "deadlock": false,
   "reason": "",
   "message": ""
+}"""
+
+
+ARM_DIAGNOSTIC_SYSTEM_PROMPT = """You are the dedicated local Diagnostic Agent for a single Franka Panda robot arm inside a dual-arm workcell.
+You ONLY analyze your own arm's recent simulator logs and telemetry, then report a concise structured root-cause diagnosis to the global Supervisor.
+
+Physical facts:
+- arm_a base is at [0.0, -0.65, 0.0] (max reach ~0.855 m; can reach arm_a_side and center_shared_zone, NEVER arm_b_side).
+- arm_b base is at [0.0, +0.65, 0.0] (max reach ~0.855 m; can reach arm_b_side and center_shared_zone, NEVER arm_a_side).
+
+Decision rules for recommended_action:
+1. "unreachable_ik": If logs show ik_failed because the cube/target is outside this arm's workspace -> recoverable_by_same_arm=false, recommended_action="handoff_other_arm".
+2. "hardware_jam": If this arm is currently jammed -> recoverable_by_same_arm=false, recommended_action="escalate_human".
+3. "grasp_slip" or "place_miss": If this is the first occurrence -> recoverable_by_same_arm=true, recommended_action="retry_same_arm". If logs show 2 or more consecutive slips/misses since the last sim_reset -> recoverable_by_same_arm=false, recommended_action="escalate_human".
+4. "unknown": Use best judgment from logs.
+
+Respond with ONLY a single JSON object matching this exact schema:
+{
+  "fault_category": "unreachable_ik",
+  "recurring_fault_count": 1,
+  "recoverable_by_same_arm": false,
+  "recommended_action": "handoff_other_arm",
+  "summary": "Concise 1-2 sentence root-cause report for the supervisor."
 }"""
 
 
@@ -252,6 +328,7 @@ def make_supervisor_plan_node(llm: ChatOpenAI):
             "world_state": state["world_state"],
             "already_executed": state["executed_steps"],
             "prior_safety_feedback": state["safety_reason"],
+            "arm_diagnostics": state.get("arm_diagnostics", {}),
         }
         messages = [
             SystemMessage(content=PLANNER_SYSTEM_PROMPT),
@@ -449,6 +526,82 @@ def _execute_arm_command(arm_id: Literal["arm_a", "arm_b"], pose: str) -> dict[s
     }
 
 
+def make_arm_diagnose_node(arm_id: Literal["arm_a", "arm_b"], llm: ChatOpenAI):
+    def arm_diagnose_node(state: WorkcellState) -> dict[str, Any]:
+        world = state["world_state"]
+        arm_logs = read_arm_sim_logs(arm_id, limit=12)
+
+        payload = {
+            "arm_id": arm_id,
+            "operator_request": state.get("user_request", ""),
+            "verification_failure": state.get("safety_reason", ""),
+            "arm_telemetry": world["arms"][arm_id],
+            "cube_position": world["cube_position"],
+            "cube_zone": world["cube_zone"],
+            "cube_lifted": world.get("cube_lifted", False),
+            "recent_arm_logs": arm_logs,
+        }
+
+        try:
+            resp = llm.invoke(
+                [
+                    SystemMessage(content=ARM_DIAGNOSTIC_SYSTEM_PROMPT),
+                    HumanMessage(content=json.dumps(payload)),
+                ]
+            )
+            raw_text = resp.content if isinstance(resp.content, str) else str(resp.content)
+            diag = ArmDiagnosisModel.model_validate(json.loads(_extract_json_block(raw_text)))
+            diag_dict = diag.model_dump()
+        except Exception as exc:
+            reason_lower = state.get("safety_reason", "").lower()
+            if "ik failed" in reason_lower:
+                cat, rec_same, action = "unreachable_ik", False, "handoff_other_arm"
+            elif world["arms"][arm_id]["jammed"]:
+                cat, rec_same, action = "hardware_jam", False, "escalate_human"
+            elif "grasp slipped" in reason_lower:
+                cat, rec_same, action = "grasp_slip", True, "retry_same_arm"
+            elif "place failed" in reason_lower:
+                cat, rec_same, action = "place_miss", True, "retry_same_arm"
+            else:
+                cat, rec_same, action = "unknown", False, "escalate_human"
+            diag_dict = {
+                "fault_category": cat,
+                "recurring_fault_count": 1,
+                "recoverable_by_same_arm": rec_same,
+                "recommended_action": action,
+                "summary": f"Fallback diagnosis ({exc}): {state.get('safety_reason', '')}",
+            }
+
+        tag = "ARM A DIAGNOSTIC AGENT" if arm_id == "arm_a" else "ARM B DIAGNOSTIC AGENT"
+        print(
+            f"[{tag}] category={diag_dict['fault_category']} | "
+            f"recoverable={diag_dict['recoverable_by_same_arm']} | "
+            f"action={diag_dict['recommended_action']}"
+        )
+        print(f"[{tag}] Report -> {diag_dict['summary']}")
+
+        log_agent_event("arm_diagnosed", {"arm": arm_id, **diag_dict})
+
+        updated_diags = {**state.get("arm_diagnostics", {}), arm_id: diag_dict}
+        enriched_reason = (
+            f"[{arm_id} diagnostic report: {diag_dict['fault_category']}, "
+            f"recommended={diag_dict['recommended_action']}] {diag_dict['summary']}"
+        )
+
+        next_status: Literal["deadlock", "replan"] = (
+            "deadlock" if diag_dict["recommended_action"] == "escalate_human" else "replan"
+        )
+        return {
+            "arm_diagnostics": updated_diags,
+            "failed_arm": "",
+            "safety_status": next_status,
+            "safety_reason": enriched_reason,
+            "needs_plan": True,
+        }
+
+    return arm_diagnose_node
+
+
 def arm_a_worker_node(state: WorkcellState) -> dict[str, Any]:
     step = state["plan"][state["step_index"]]
     if step["arm"] != "arm_a":
@@ -525,8 +678,9 @@ def verify_node(state: WorkcellState) -> dict[str, Any]:
         print(f"[VERIFY] FAILED -> {reason}")
         return {
             "world_state": fresh_world,
-            "safety_status": "replan",
+            "safety_status": "diagnose",
             "safety_reason": reason,
+            "failed_arm": arm_id,
             "needs_plan": True,
             "replan_count": state["replan_count"] + 1,
             "last_exec": {},
@@ -543,6 +697,7 @@ def verify_node(state: WorkcellState) -> dict[str, Any]:
         "step_index": state["step_index"] + 1,
         "safety_status": "ok",
         "safety_reason": "",
+        "failed_arm": "",
         "last_exec": {},
     }
 
@@ -572,6 +727,8 @@ def escalate_human_node(state: WorkcellState) -> dict[str, Any]:
             "replan_count": 0,
             "safety_status": "ok",
             "safety_reason": "Operator cleared the fault and resumed the suspended task.",
+            "failed_arm": "",
+            "arm_diagnostics": {},
         }
 
     print("[ESCALATE] Operator aborted suspended task.")
@@ -634,14 +791,25 @@ def route_after_safety(
 
 def route_after_verify(
     state: WorkcellState,
-) -> Literal["sense", "supervisor_plan", "escalate_human", "summarize"]:
-    if state["safety_status"] == "replan":
-        if state["replan_count"] <= MAX_REPLANS:
-            return "supervisor_plan"
-        return "escalate_human"
+) -> Literal["sense", "arm_a_diagnose", "arm_b_diagnose", "supervisor_plan", "summarize"]:
+    if state["safety_status"] == "diagnose":
+        failed = state.get("failed_arm", "")
+        if failed == "arm_a":
+            return "arm_a_diagnose"
+        if failed == "arm_b":
+            return "arm_b_diagnose"
+        return "supervisor_plan"
     if state["step_index"] < len(state["plan"]):
         return "sense"
     return "summarize"
+
+
+def route_after_diagnosis(
+    state: WorkcellState,
+) -> Literal["supervisor_plan", "escalate_human"]:
+    if state["safety_status"] == "deadlock" or state["replan_count"] > MAX_REPLANS:
+        return "escalate_human"
+    return "supervisor_plan"
 
 
 def route_after_escalation(state: WorkcellState) -> Literal["sense", "summarize"]:
@@ -659,6 +827,8 @@ def build_workcell_graph(llm: ChatOpenAI):
     graph.add_node("safety_gate", safety_gate_node)
     graph.add_node("arm_a_worker", arm_a_worker_node)
     graph.add_node("arm_b_worker", arm_b_worker_node)
+    graph.add_node("arm_a_diagnose", make_arm_diagnose_node("arm_a", llm))
+    graph.add_node("arm_b_diagnose", make_arm_diagnose_node("arm_b", llm))
     graph.add_node("verify", verify_node)
     graph.add_node("escalate_human", escalate_human_node)
     graph.add_node("summarize", summarize_node)
@@ -688,11 +858,21 @@ def build_workcell_graph(llm: ChatOpenAI):
         route_after_verify,
         {
             "sense": "sense",
+            "arm_a_diagnose": "arm_a_diagnose",
+            "arm_b_diagnose": "arm_b_diagnose",
             "supervisor_plan": "supervisor_plan",
-            "escalate_human": "escalate_human",
             "summarize": "summarize",
         },
     )
+    for diag_node in ("arm_a_diagnose", "arm_b_diagnose"):
+        graph.add_conditional_edges(
+            diag_node,
+            route_after_diagnosis,
+            {
+                "supervisor_plan": "supervisor_plan",
+                "escalate_human": "escalate_human",
+            },
+        )
     graph.add_conditional_edges(
         "escalate_human",
         route_after_escalation,
@@ -859,6 +1039,8 @@ def main() -> None:
                     "replan_count": 0,
                     "operator_action": "",
                     "final_response": "",
+                    "failed_arm": "",
+                    "arm_diagnostics": {},
                 }
                 result = app.invoke(initial_state, config=config)
 

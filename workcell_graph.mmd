@@ -10,12 +10,18 @@ graph TD;
 	safety_gate(safety_gate)
 	arm_a_worker(arm_a_worker)
 	arm_b_worker(arm_b_worker)
+	arm_a_diagnose(arm_a_diagnose)
+	arm_b_diagnose(arm_b_diagnose)
 	verify(verify)
 	escalate_human(escalate_human)
 	summarize(summarize)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> sense;
+	arm_a_diagnose -.-> escalate_human;
+	arm_a_diagnose -.-> supervisor_plan;
 	arm_a_worker --> verify;
+	arm_b_diagnose -.-> escalate_human;
+	arm_b_diagnose -.-> supervisor_plan;
 	arm_b_worker --> verify;
 	escalate_human -.-> sense;
 	escalate_human -.-> summarize;
@@ -27,7 +33,8 @@ graph TD;
 	sense -.-> safety_gate;
 	sense -.-> supervisor_plan;
 	supervisor_plan --> safety_gate;
-	verify -.-> escalate_human;
+	verify -.-> arm_a_diagnose;
+	verify -.-> arm_b_diagnose;
 	verify -.-> sense;
 	verify -.-> summarize;
 	verify -.-> supervisor_plan;
