@@ -25,8 +25,21 @@ AGENT_LOG = BASE_DIR / "agent_logs.jsonl"
 SIM_LOG = BASE_DIR / "demo_logs.jsonl"
 MERMAID_FILE = BASE_DIR / "workcell_graph.mmd"
 
-VALID_POSES = ("home", "reach_center", "grasp", "retreat")
-SHARED_POSES = ("reach_center", "grasp")
+VALID_POSES = (
+    "home",
+    "reach_center",
+    "grasp",
+    "retreat",
+    "place_center",
+    "place_arm_a_side",
+    "place_arm_b_side",
+)
+SHARED_POSES = ("reach_center", "grasp", "place_center")
+PLACE_EXPECTED_ZONE = {
+    "place_center": "center_shared_zone",
+    "place_arm_a_side": "arm_a_side",
+    "place_arm_b_side": "arm_b_side",
+}
 MOVE_WAIT_SEC = 2.0
 MAX_REPLANS = 2
 
@@ -115,9 +128,19 @@ def print_ground_truth(state: dict[str, Any] | None = None) -> None:
 # ---------------------------------------------------------------------------
 # Graph State & Structured Planner Contract
 # ---------------------------------------------------------------------------
+PoseName = Literal[
+    "home",
+    "reach_center",
+    "grasp",
+    "retreat",
+    "place_center",
+    "place_arm_a_side",
+    "place_arm_b_side",
+]
+
 class PlanStep(TypedDict):
     arm: Literal["arm_a", "arm_b"]
-    pose: Literal["home", "reach_center", "grasp", "retreat"]
+    pose: PoseName
 
 
 class WorkcellState(TypedDict):
@@ -138,7 +161,7 @@ class WorkcellState(TypedDict):
 
 class PlannerStepModel(BaseModel):
     arm: Literal["arm_a", "arm_b"]
-    pose: Literal["home", "reach_center", "grasp", "retreat"]
+    pose: PoseName
 
 
 class PlannerOutput(BaseModel):
@@ -178,16 +201,25 @@ def _parse_planner_output(text: str) -> PlannerOutput:
 
 
 PLANNER_SYSTEM_PROMPT = """You are the high-level robotics supervisor for a dual-Franka workcell (arm_a and arm_b).
-Valid poses ONLY: "home", "reach_center", "grasp", "retreat".
-Shared center zone poses: "reach_center", "grasp".
+Valid poses ONLY: "home", "reach_center", "grasp", "retreat", "place_center", "place_arm_a_side", "place_arm_b_side".
+Shared center zone poses: "reach_center", "grasp", "place_center".
 
 Strict Rules:
-1. Scope: Plan ONLY the pose(s) the operator requested. If asked to move to center / reach_center, plan ONLY "reach_center" (do NOT append "grasp"). Only chain "reach_center" then "grasp" when explicitly asked to pick up or grasp the cube.
-2. Shared-Zone Safety: Only ONE arm may occupy "reach_center" or "grasp" at a time. If the other arm is already in a shared pose and is NOT jammed, include a "retreat" step for that arm BEFORE moving the target arm into the shared zone.
-3. Jams & Failover: NEVER command a jammed arm (jammed=true). If the requested arm is jammed and the operator explicitly allows recovery/failover with the other arm, plan using the healthy arm.
-4. Deadlock Detection: Set "deadlock": true and "plan": [] if (a) the required arm is jammed with no permitted failover, or (b) the other arm is jammed inside the shared zone blocking required entry. Explain clearly in "reason".
-5. Spatial Awareness: If the operator does not specify which arm to use for a cube task, use cube_zone ("arm_a_side" -> arm_a, "arm_b_side" -> arm_b, "center_shared_zone" -> healthy available arm).
-6. No-Op / Status Queries: If no robot movement is needed, return "plan": [], "deadlock": false, and answer concisely in "message".
+1. Scope: Plan ONLY the pose(s) required for the operator's request. If asked only to hover/move to center, plan ONLY "reach_center". If asked to pick up, chain "reach_center" then "grasp".
+2. Reachability & Dual-Arm Handoffs:
+   - arm_a can reach "arm_a_side" and "center_shared_zone" (NEVER "arm_b_side").
+   - arm_b can reach "arm_b_side" and "center_shared_zone" (NEVER "arm_a_side").
+   - To transfer the cube from arm_a_side to arm_b_side, plan a full handoff via the center:
+     arm_a(reach_center -> grasp -> place_center -> retreat) then arm_b(reach_center -> grasp -> place_arm_b_side).
+   - Mirror the sequence to transfer from arm_b_side to arm_a_side.
+   - If an arm is ALREADY holding the cube (target_pose == "grasp" and cube_lifted == true), do NOT re-grasp; plan only the placement/handoff steps.
+   - NEVER insert "retreat" or "home" between "grasp" and a "place_*" step for the same arm — both poses open the gripper fingers and will drop the cube.
+   - NEVER plan a "place_*" step unless the cube is currently held (cube_lifted == true) OR a "grasp" step precedes it in the same plan. If a prior placement failed and cube_lifted == false, you MUST plan "reach_center" -> "grasp" again before "place_*".
+3. Shared-Zone Safety: Only ONE arm may occupy "reach_center", "grasp", or "place_center" at a time. If the other arm is already in a shared pose and is NOT jammed, include a "retreat" step for that arm BEFORE moving the target arm into the shared zone.
+4. Jams & Failover: NEVER command a jammed arm (jammed=true). If the requested arm is jammed and the operator explicitly allows recovery/failover with the other arm, plan using the healthy arm.
+5. Deadlock Detection: Set "deadlock": true and "plan": [] if (a) a required arm is jammed with no permitted failover, (b) the other arm is jammed inside the shared zone blocking required entry, or (c) the requested arm cannot physically reach the cube's side. Explain clearly in "reason".
+6. Spatial Awareness: If the operator does not specify which arm to use for a pickup, use cube_zone ("arm_a_side" -> arm_a, "arm_b_side" -> arm_b, "center_shared_zone" -> healthy available arm).
+7. No-Op / Status Queries: If no robot movement is needed, return "plan": [], "deadlock": false, and answer concisely in "message".
 
 Respond with ONLY a single JSON object matching this exact schema:
 {
@@ -296,7 +328,8 @@ def safety_gate_node(state: WorkcellState) -> dict[str, Any]:
     pose = step["pose"]
     other_id = "arm_b" if arm_id == "arm_a" else "arm_a"
 
-    arms = state["world_state"]["arms"]
+    world = state["world_state"]
+    arms = world["arms"]
     arm_info = arms[arm_id]
     other_info = arms[other_id]
 
@@ -357,6 +390,24 @@ def safety_gate_node(state: WorkcellState) -> dict[str, Any]:
             "replan_count": state["replan_count"] + 1,
         }
 
+    # Guardrail 4: Prevent empty-handed placement
+    if pose in PLACE_EXPECTED_ZONE and (
+        not world.get("cube_lifted", False) or arm_info["target_pose"] != "grasp"
+    ):
+        reason = (
+            f"EMPTY-HANDED PLACE BLOCKED: Cannot execute '{pose}' with {arm_id} because it is not "
+            f"holding the cube (pose={arm_info['target_pose']}, cube_lifted={world.get('cube_lifted', False)}, "
+            f"zone={world['cube_zone']}). Re-grasp first."
+        )
+        print(f"[SAFETY GATE] BLOCKED -> {reason}")
+        log_agent_event("blocked_empty_place", {"arm": arm_id, "pose": pose, "reason": reason})
+        return {
+            "safety_status": "replan",
+            "safety_reason": reason,
+            "needs_plan": True,
+            "replan_count": state["replan_count"] + 1,
+        }
+
     print(f"[SAFETY GATE] APPROVED -> {arm_id} -> {pose}")
     return {"safety_status": "ok", "safety_reason": ""}
 
@@ -381,7 +432,7 @@ def _execute_arm_command(arm_id: Literal["arm_a", "arm_b"], pose: str) -> dict[s
     )
 
     if accepted:
-        deadline = time.time() + 10.0
+        deadline = time.time() + 15.0
         time.sleep(0.2)
         while time.time() < deadline:
             st = fetch_enriched_state()
@@ -423,13 +474,18 @@ def verify_node(state: WorkcellState) -> dict[str, Any]:
     ik_ok = fresh_world["arms"][arm_id]["ik_success"]
     cube_lifted = fresh_world["cube_lifted"]
 
+    expected_place_zone = PLACE_EXPECTED_ZONE.get(expected_pose)
     grasp_ok = (expected_pose != "grasp") or cube_lifted
+    place_ok = (expected_place_zone is None) or (
+        (not cube_lifted) and fresh_world["cube_zone"] == expected_place_zone
+    )
     ok = (
         bool(exec_info["accepted"])
         and (actual_pose == expected_pose)
         and not arm_jammed
         and ik_ok
         and grasp_ok
+        and place_ok
     )
     log_agent_event(
         "step_verified",
@@ -440,6 +496,7 @@ def verify_node(state: WorkcellState) -> dict[str, Any]:
             "jammed": arm_jammed,
             "ik_success": ik_ok,
             "cube_lifted": cube_lifted,
+            "cube_zone": fresh_world["cube_zone"],
             "ok": ok,
         },
     )
@@ -447,23 +504,18 @@ def verify_node(state: WorkcellState) -> dict[str, Any]:
     if not ok:
         if not ik_ok:
             reason = (
-                f"IK FAILED: Cube at {fresh_world['cube_position']} "
-                f"({fresh_world['cube_zone']}) is out of reach for {arm_id}."
+                f"IK FAILED: Target for '{expected_pose}' (cube at {fresh_world['cube_position']}) "
+                f"is out of reach for {arm_id}."
             )
-            print(f"[VERIFY] FAILED -> {reason}")
-            return {
-                "world_state": fresh_world,
-                "safety_status": "replan",
-                "safety_reason": reason,
-                "needs_plan": True,
-                "replan_count": state["replan_count"] + 1,
-                "last_exec": {},
-            }
-
-        if not grasp_ok:
+        elif not grasp_ok:
             reason = (
                 f"GRASP SLIPPED: {arm_id} completed grasp motion but cube remained "
                 f"at z={fresh_world['cube_position'][2]} (lifted=False)."
+            )
+        elif not place_ok:
+            reason = (
+                f"PLACE FAILED: Expected cube released in '{expected_place_zone}', "
+                f"got zone='{fresh_world['cube_zone']}', lifted={cube_lifted}."
             )
         else:
             reason = (
@@ -753,7 +805,10 @@ def main() -> None:
     paused = False
 
     while True:
-        config = {"configurable": {"thread_id": f"workcell-ep-{episode}"}}
+        config = {
+            "configurable": {"thread_id": f"workcell-ep-{episode}"},
+            "recursion_limit": 60,
+        }
         prompt_label = "\nPaused (type 'resume', 'abort', or /cmd) > " if paused else "\nYou > "
 
         try:

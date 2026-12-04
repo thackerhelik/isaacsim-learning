@@ -56,7 +56,21 @@ CUBE_LIFTED_Z = 0.09
 FINGER_OPEN = 0.04
 FINGER_CLOSED = 0.0
 
-VALID_POSES = ("home", "reach_center", "grasp", "retreat")
+PLACE_TARGETS = {
+    "place_center": [0.0, 0.0, CUBE_SIZE / 2.0 + 0.008],
+    "place_arm_a_side": [0.0, -0.35, CUBE_SIZE / 2.0 + 0.008],
+    "place_arm_b_side": [0.0, 0.35, CUBE_SIZE / 2.0 + 0.008],
+}
+
+VALID_POSES = (
+    "home",
+    "reach_center",
+    "grasp",
+    "retreat",
+    "place_center",
+    "place_arm_a_side",
+    "place_arm_b_side",
+)
 
 # Preset 9-DOF targets used for fast clearance poses (home / retreat)
 PRESETS = {
@@ -200,15 +214,18 @@ def make_target_9dof(arm_joints_7, finger_width):
 
 
 def start_staged_motion(arm_id, final_pose, stages):
+    cur_9 = np.asarray(to_list(arms[arm_id].get_dof_positions())[:9], dtype=np.float32)
     active_tasks[arm_id] = {
         "final_pose": final_pose,
         "stages": stages,
         "index": 0,
         "started_at": time.time(),
+        "start_q": cur_9,
     }
     arm_status[arm_id]["busy"] = True
     arm_status[arm_id]["ik_success"] = True
-    arms[arm_id].set_dof_position_targets(stages[0]["target"])
+    if stages[0].get("ramp_time", 0.0) <= 0.0:
+        arms[arm_id].set_dof_position_targets(stages[0]["target"])
 
 
 def step_active_tasks():
@@ -223,18 +240,36 @@ def step_active_tasks():
 
         stage = task["stages"][task["index"]]
         elapsed = now - task["started_at"]
+
+        ramp_time = stage.get("ramp_time", 0.0)
+        if ramp_time > 0.0:
+            alpha = min(1.0, elapsed / ramp_time)
+            interp_arm = (1.0 - alpha) * task["start_q"][:7] + alpha * stage["target"][:7]
+            # Keep fingers commanded directly to target width so grip force never relaxes mid-carry
+            cmd = np.concatenate([interp_arm, stage["target"][7:9]]).astype(np.float32)
+            arms[arm_id].set_dof_position_targets(cmd)
+
         cur_q = np.asarray(to_list(arms[arm_id].get_dof_positions())[:7], dtype=np.float64)
         max_err = float(np.max(np.abs(cur_q - stage["target"][:7])))
 
         tol = stage.get("tol")
-        converged = (tol is not None) and (max_err <= tol) and (elapsed >= stage["min_time"])
+        converged = (
+            (tol is not None)
+            and (elapsed >= max(stage["min_time"], ramp_time))
+            and (max_err <= tol)
+        )
         timed_out = elapsed >= stage["max_time"]
 
         if converged or timed_out:
             task["index"] += 1
             if task["index"] < len(task["stages"]):
                 task["started_at"] = now
-                arms[arm_id].set_dof_position_targets(task["stages"][task["index"]]["target"])
+                task["start_q"] = np.asarray(
+                    to_list(arms[arm_id].get_dof_positions())[:9], dtype=np.float32
+                )
+                nxt = task["stages"][task["index"]]
+                if nxt.get("ramp_time", 0.0) <= 0.0:
+                    arms[arm_id].set_dof_position_targets(nxt["target"])
             else:
                 final_pose = task["final_pose"]
                 arm_status[arm_id]["pose"] = final_pose
@@ -247,6 +282,18 @@ def step_active_tasks():
                         "grasp_completed",
                         {
                             "arm": arm_id,
+                            "cube_pos": c_xyz,
+                            "cube_lifted": c_xyz[2] >= CUBE_LIFTED_Z,
+                        },
+                    )
+                elif final_pose in PLACE_TARGETS:
+                    c_pos, _ = cube.get_world_poses()
+                    c_xyz = [round(v, 3) for v in to_list(c_pos)[:3]]
+                    log_event(
+                        "place_completed",
+                        {
+                            "arm": arm_id,
+                            "pose": final_pose,
                             "cube_pos": c_xyz,
                             "cube_lifted": c_xyz[2] >= CUBE_LIFTED_Z,
                         },
@@ -343,7 +390,7 @@ while simulation_app.is_running():
                 base_z = max(cz, CUBE_SIZE / 2.0)
 
                 pre_xyz = [cx, cy, base_z + 0.12]
-                grasp_xyz = [cx, cy, base_z + 0.005]
+                grasp_xyz = [cx, cy, base_z + 0.002]
                 lift_xyz = [cx, cy, base_z + 0.20]
 
                 cur_q = to_list(arms[arm_id].get_dof_positions())[:7]
@@ -360,15 +407,69 @@ while simulation_app.is_running():
                     )
                 else:
                     stages = [
-                        {"name": "pre_grasp", "target": make_target_9dof(q_pre, FINGER_OPEN), "min_time": 0.25, "max_time": 1.5, "tol": 0.06},
-                        {"name": "descend", "target": make_target_9dof(q_grasp, FINGER_OPEN), "min_time": 0.4, "max_time": 1.8, "tol": 0.04},
-                        {"name": "close", "target": make_target_9dof(q_grasp, FINGER_CLOSED), "min_time": 0.7, "max_time": 0.7, "tol": None},
-                        {"name": "lift", "target": make_target_9dof(q_lift, FINGER_CLOSED), "min_time": 0.5, "max_time": 2.0, "tol": 0.06},
+                        {"name": "pre_grasp", "target": make_target_9dof(q_pre, FINGER_OPEN), "ramp_time": 0.4, "min_time": 0.4, "max_time": 1.6, "tol": 0.06},
+                        {"name": "descend", "target": make_target_9dof(q_grasp, FINGER_OPEN), "ramp_time": 0.5, "min_time": 0.5, "max_time": 1.8, "tol": 0.04},
+                        {"name": "close", "target": make_target_9dof(q_grasp, FINGER_CLOSED), "ramp_time": 0.0, "min_time": 0.8, "max_time": 0.8, "tol": None},
+                        {"name": "lift", "target": make_target_9dof(q_lift, FINGER_CLOSED), "ramp_time": 0.8, "min_time": 0.8, "max_time": 2.0, "tol": 0.06},
                     ]
                     start_staged_motion(arm_id, "grasp", stages)
                     log_event(
                         "command_executed",
                         {"arm": arm_id, "pose": pose, "mode": "ik_pick_and_lift", "cube_pos": [round(v, 3) for v in (cx, cy, cz)]},
+                    )
+
+            elif pose in PLACE_TARGETS:
+                tx, ty, tz = PLACE_TARGETS[pose]
+                c_pos, _ = cube.get_world_poses()
+                cx, cy, _ = to_list(c_pos)[:3]
+
+                mid_xyz = [(cx + tx) / 2.0, (cy + ty) / 2.0, tz + 0.20]
+                pre_xyz = [tx, ty, tz + 0.18]
+                place_xyz = [tx, ty, tz]
+
+                cur_q = to_list(arms[arm_id].get_dof_positions())[:7]
+                q_mid = solve_arm_ik(arm_id, mid_xyz, warm_start=cur_q)
+                q_pre = solve_arm_ik(
+                    arm_id, pre_xyz, warm_start=q_mid if q_mid is not None else cur_q
+                )
+                q_place = (
+                    solve_arm_ik(arm_id, place_xyz, warm_start=q_pre)
+                    if q_pre is not None
+                    else None
+                )
+
+                if q_pre is None or q_place is None:
+                    arm_status[arm_id]["ik_success"] = False
+                    arm_status[arm_id]["busy"] = False
+                    log_event(
+                        "ik_failed",
+                        {"arm": arm_id, "pose": pose, "target_xyz": [round(v, 3) for v in place_xyz]},
+                    )
+                else:
+                    stages = []
+                    if q_mid is not None:
+                        stages.append(
+                            {
+                                "name": "carry_mid",
+                                "target": make_target_9dof(q_mid, FINGER_CLOSED),
+                                "ramp_time": 0.8,
+                                "min_time": 0.8,
+                                "max_time": 2.0,
+                                "tol": 0.08,
+                            }
+                        )
+                    stages.extend(
+                        [
+                            {"name": "pre_place", "target": make_target_9dof(q_pre, FINGER_CLOSED), "ramp_time": 0.8, "min_time": 0.8, "max_time": 2.0, "tol": 0.06},
+                            {"name": "descend", "target": make_target_9dof(q_place, FINGER_CLOSED), "ramp_time": 0.7, "min_time": 0.7, "max_time": 1.8, "tol": 0.04},
+                            {"name": "release", "target": make_target_9dof(q_place, FINGER_OPEN), "ramp_time": 0.0, "min_time": 0.5, "max_time": 0.5, "tol": None},
+                            {"name": "post_lift", "target": make_target_9dof(q_pre, FINGER_OPEN), "ramp_time": 0.5, "min_time": 0.5, "max_time": 1.6, "tol": 0.06},
+                        ]
+                    )
+                    start_staged_motion(arm_id, pose, stages)
+                    log_event(
+                        "command_executed",
+                        {"arm": arm_id, "pose": pose, "mode": "ik_place", "target_xyz": [round(v, 3) for v in place_xyz]},
                     )
 
         elif endpoint == "/fault":
