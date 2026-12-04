@@ -24,6 +24,7 @@ SIM_URL = os.getenv("SIM_URL", "http://127.0.0.1:8000")
 AGENT_LOG = BASE_DIR / "agent_logs.jsonl"
 SIM_LOG = BASE_DIR / "demo_logs.jsonl"
 MERMAID_FILE = BASE_DIR / "workcell_graph.mmd"
+MERMAID_PNG = BASE_DIR / "workcell_graph.png"
 
 VALID_POSES = (
     "home",
@@ -884,8 +885,13 @@ def build_workcell_graph(llm: ChatOpenAI):
 
 
 def export_mermaid_diagram(app) -> str:
-    mermaid = app.get_graph().draw_mermaid()
+    graph = app.get_graph()
+    mermaid = graph.draw_mermaid()
     MERMAID_FILE.write_text(mermaid, encoding="utf-8")
+    try:
+        MERMAID_PNG.write_bytes(graph.draw_mermaid_png())
+    except Exception as exc:
+        print(f"[WARN] Could not export {MERMAID_PNG.name}: {exc}")
     return mermaid
 
 
