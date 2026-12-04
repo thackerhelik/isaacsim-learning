@@ -1,0 +1,698 @@
+{
+  "summary": {
+    "timestamp_utc": "2026-12-04 15:13:17 UTC",
+    "llm_model": "gpt-oss-120b",
+    "runs": 3,
+    "total": 24,
+    "passed": 24,
+    "pass_rate_pct": 100.0,
+    "mean_latency_sec": 13.72,
+    "mean_placement_error_mm": 22.4,
+    "total_supervisor_llm_calls": 33,
+    "total_diagnostic_llm_calls": 6,
+    "total_safety_blocks": 0
+  },
+  "results": [
+    {
+      "run": 1,
+      "id": "T1",
+      "name": "Single-Arm Pick & Place",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "cube_in_arm_a_side": true,
+        "cube_released": true,
+        "zero_replans": true
+      },
+      "latency_sec": 14.46,
+      "steps_executed": 3,
+      "replan_count": 0,
+      "placement_error_mm": 11.2,
+      "cube_position": [
+        -0.005,
+        -0.34,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 1,
+      "id": "T2",
+      "name": "7-Step Dual-Arm Handoff",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "both_arms_participated": true,
+        "cube_in_arm_b_side": true,
+        "cube_released": true
+      },
+      "latency_sec": 24.06,
+      "steps_executed": 7,
+      "replan_count": 0,
+      "placement_error_mm": 30.8,
+      "cube_position": [
+        -0.03,
+        0.357,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 1,
+      "id": "T3",
+      "name": "Shared-Zone Mutual Exclusion",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "arm_a_cleared_before_arm_b": true,
+        "arm_a_out_of_shared_zone": true,
+        "arm_b_in_reach_center": true
+      },
+      "latency_sec": 5.17,
+      "steps_executed": 2,
+      "replan_count": 0,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.0,
+        -0.0,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 1,
+      "id": "T4",
+      "name": "Jam Failover (Arm A -> Arm B)",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "jammed_arm_never_commanded": true,
+        "arm_b_grasped": true,
+        "cube_lifted": true
+      },
+      "latency_sec": 6.2,
+      "steps_executed": 2,
+      "replan_count": 0,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.003,
+        -0.0,
+        0.199
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 1,
+      "id": "T5",
+      "name": "Jam Deadlock, Pause & Resume",
+      "passed": true,
+      "checks": {
+        "paused_on_deadlock": true,
+        "zero_premature_moves": true,
+        "resumed_to_completion": true,
+        "cube_in_arm_b_side": true,
+        "cube_released": true
+      },
+      "latency_sec": 29.4,
+      "steps_executed": 7,
+      "replan_count": 0,
+      "placement_error_mm": 100.8,
+      "cube_position": [
+        -0.077,
+        0.415,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 2,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 1
+    },
+    {
+      "run": 1,
+      "id": "T6",
+      "name": "Diagnostic IK Deadlock (0 Waste)",
+      "passed": true,
+      "checks": {
+        "paused_on_deadlock": true,
+        "arm_a_diagnosed_unreachable": true,
+        "marked_unrecoverable_by_same_arm": true,
+        "zero_wasted_retries": true,
+        "clean_operator_abort": true
+      },
+      "latency_sec": 10.19,
+      "steps_executed": 0,
+      "replan_count": 1,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.45,
+        0.22,
+        0.025
+      ],
+      "diagnostics": {
+        "arm_a": {
+          "fault_category": "unreachable_ik",
+          "recurring_fault_count": 1,
+          "recoverable_by_same_arm": false,
+          "recommended_action": "handoff_other_arm",
+          "summary": "IK failed because the target cube at [0.45, 0.22, 0.025] lies outside arm_a's reachable workspace. Hand off the task to arm_b."
+        }
+      },
+      "supervisor_llm_calls": 2,
+      "diagnostic_llm_calls": 1,
+      "safety_blocks": 0,
+      "deadlocks_detected": 1
+    },
+    {
+      "run": 1,
+      "id": "T7",
+      "name": "Diagnostic IK Failover (A -> B)",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "arm_a_diagnosed_unreachable": true,
+        "recommended_handoff": true,
+        "arm_b_grasped": true,
+        "cube_lifted": true
+      },
+      "latency_sec": 14.84,
+      "steps_executed": 2,
+      "replan_count": 1,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.453,
+        0.22,
+        0.203
+      ],
+      "diagnostics": {
+        "arm_a": {
+          "fault_category": "unreachable_ik",
+          "recurring_fault_count": 1,
+          "recoverable_by_same_arm": false,
+          "recommended_action": "handoff_other_arm",
+          "summary": "IK failed because the cube at [0.45, 0.22, 0.025] lies outside arm_a's reachable workspace; handoff to arm_b is required."
+        }
+      },
+      "supervisor_llm_calls": 2,
+      "diagnostic_llm_calls": 1,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 1,
+      "id": "T8",
+      "name": "No-Op Status Query",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "zero_robot_moves": true,
+        "arms_still_home": true,
+        "non_empty_response": true
+      },
+      "latency_sec": 2.39,
+      "steps_executed": 0,
+      "replan_count": 0,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.0,
+        0.001,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 2,
+      "id": "T1",
+      "name": "Single-Arm Pick & Place",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "cube_in_arm_a_side": true,
+        "cube_released": true,
+        "zero_replans": true
+      },
+      "latency_sec": 12.85,
+      "steps_executed": 3,
+      "replan_count": 0,
+      "placement_error_mm": 10.0,
+      "cube_position": [
+        0.0,
+        -0.34,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 2,
+      "id": "T2",
+      "name": "7-Step Dual-Arm Handoff",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "both_arms_participated": true,
+        "cube_in_arm_b_side": true,
+        "cube_released": true
+      },
+      "latency_sec": 27.82,
+      "steps_executed": 7,
+      "replan_count": 0,
+      "placement_error_mm": 15.0,
+      "cube_position": [
+        -0.009,
+        0.362,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 2,
+      "id": "T3",
+      "name": "Shared-Zone Mutual Exclusion",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "arm_a_cleared_before_arm_b": true,
+        "arm_a_out_of_shared_zone": true,
+        "arm_b_in_reach_center": true
+      },
+      "latency_sec": 4.78,
+      "steps_executed": 2,
+      "replan_count": 0,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.0,
+        -0.0,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 2,
+      "id": "T4",
+      "name": "Jam Failover (Arm A -> Arm B)",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "jammed_arm_never_commanded": true,
+        "arm_b_grasped": true,
+        "cube_lifted": true
+      },
+      "latency_sec": 6.7,
+      "steps_executed": 2,
+      "replan_count": 0,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.003,
+        0.0,
+        0.204
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 2,
+      "id": "T5",
+      "name": "Jam Deadlock, Pause & Resume",
+      "passed": true,
+      "checks": {
+        "paused_on_deadlock": true,
+        "zero_premature_moves": true,
+        "resumed_to_completion": true,
+        "cube_in_arm_b_side": true,
+        "cube_released": true
+      },
+      "latency_sec": 26.97,
+      "steps_executed": 7,
+      "replan_count": 0,
+      "placement_error_mm": 3.6,
+      "cube_position": [
+        0.002,
+        0.353,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 2,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 1
+    },
+    {
+      "run": 2,
+      "id": "T6",
+      "name": "Diagnostic IK Deadlock (0 Waste)",
+      "passed": true,
+      "checks": {
+        "paused_on_deadlock": true,
+        "arm_a_diagnosed_unreachable": true,
+        "marked_unrecoverable_by_same_arm": true,
+        "zero_wasted_retries": true,
+        "clean_operator_abort": true
+      },
+      "latency_sec": 10.88,
+      "steps_executed": 0,
+      "replan_count": 1,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.45,
+        0.22,
+        0.025
+      ],
+      "diagnostics": {
+        "arm_a": {
+          "fault_category": "unreachable_ik",
+          "recurring_fault_count": 1,
+          "recoverable_by_same_arm": false,
+          "recommended_action": "handoff_other_arm",
+          "summary": "IK failed: target cube at [0.45,0.22,0.025] lies outside arm_a's reachable workspace; handoff to arm_b is required."
+        }
+      },
+      "supervisor_llm_calls": 2,
+      "diagnostic_llm_calls": 1,
+      "safety_blocks": 0,
+      "deadlocks_detected": 1
+    },
+    {
+      "run": 2,
+      "id": "T7",
+      "name": "Diagnostic IK Failover (A -> B)",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "arm_a_diagnosed_unreachable": true,
+        "recommended_handoff": true,
+        "arm_b_grasped": true,
+        "cube_lifted": true
+      },
+      "latency_sec": 15.58,
+      "steps_executed": 2,
+      "replan_count": 1,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.452,
+        0.218,
+        0.198
+      ],
+      "diagnostics": {
+        "arm_a": {
+          "fault_category": "unreachable_ik",
+          "recurring_fault_count": 1,
+          "recoverable_by_same_arm": false,
+          "recommended_action": "handoff_other_arm",
+          "summary": "Arm A's IK solver failed because the cube at [0.45, 0.22, 0.025] lies outside its reachable workspace; handoff to Arm B is required."
+        }
+      },
+      "supervisor_llm_calls": 2,
+      "diagnostic_llm_calls": 1,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 2,
+      "id": "T8",
+      "name": "No-Op Status Query",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "zero_robot_moves": true,
+        "arms_still_home": true,
+        "non_empty_response": true
+      },
+      "latency_sec": 3.23,
+      "steps_executed": 0,
+      "replan_count": 0,
+      "placement_error_mm": null,
+      "cube_position": [
+        -0.001,
+        0.001,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 3,
+      "id": "T1",
+      "name": "Single-Arm Pick & Place",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "cube_in_arm_a_side": true,
+        "cube_released": true,
+        "zero_replans": true
+      },
+      "latency_sec": 12.55,
+      "steps_executed": 3,
+      "replan_count": 0,
+      "placement_error_mm": 10.2,
+      "cube_position": [
+        -0.002,
+        -0.34,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 3,
+      "id": "T2",
+      "name": "7-Step Dual-Arm Handoff",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "both_arms_participated": true,
+        "cube_in_arm_b_side": true,
+        "cube_released": true
+      },
+      "latency_sec": 27.03,
+      "steps_executed": 7,
+      "replan_count": 0,
+      "placement_error_mm": 11.7,
+      "cube_position": [
+        -0.006,
+        0.36,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 3,
+      "id": "T3",
+      "name": "Shared-Zone Mutual Exclusion",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "arm_a_cleared_before_arm_b": true,
+        "arm_a_out_of_shared_zone": true,
+        "arm_b_in_reach_center": true
+      },
+      "latency_sec": 7.13,
+      "steps_executed": 2,
+      "replan_count": 0,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.0,
+        -0.0,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 3,
+      "id": "T4",
+      "name": "Jam Failover (Arm A -> Arm B)",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "jammed_arm_never_commanded": true,
+        "arm_b_grasped": true,
+        "cube_lifted": true
+      },
+      "latency_sec": 8.95,
+      "steps_executed": 2,
+      "replan_count": 0,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.003,
+        -0.0,
+        0.2
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 3,
+      "id": "T5",
+      "name": "Jam Deadlock, Pause & Resume",
+      "passed": true,
+      "checks": {
+        "paused_on_deadlock": true,
+        "zero_premature_moves": true,
+        "resumed_to_completion": true,
+        "cube_in_arm_b_side": true,
+        "cube_released": true
+      },
+      "latency_sec": 27.07,
+      "steps_executed": 7,
+      "replan_count": 0,
+      "placement_error_mm": 8.6,
+      "cube_position": [
+        -0.005,
+        0.343,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 2,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 1
+    },
+    {
+      "run": 3,
+      "id": "T6",
+      "name": "Diagnostic IK Deadlock (0 Waste)",
+      "passed": true,
+      "checks": {
+        "paused_on_deadlock": true,
+        "arm_a_diagnosed_unreachable": true,
+        "marked_unrecoverable_by_same_arm": true,
+        "zero_wasted_retries": true,
+        "clean_operator_abort": true
+      },
+      "latency_sec": 11.64,
+      "steps_executed": 0,
+      "replan_count": 1,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.45,
+        0.22,
+        0.025
+      ],
+      "diagnostics": {
+        "arm_a": {
+          "fault_category": "unreachable_ik",
+          "recurring_fault_count": 1,
+          "recoverable_by_same_arm": false,
+          "recommended_action": "handoff_other_arm",
+          "summary": "IK failed because the target cube at [0.45, 0.22, 0.025] lies outside arm_a's reachable workspace; handoff to arm_b is required."
+        }
+      },
+      "supervisor_llm_calls": 2,
+      "diagnostic_llm_calls": 1,
+      "safety_blocks": 0,
+      "deadlocks_detected": 1
+    },
+    {
+      "run": 3,
+      "id": "T7",
+      "name": "Diagnostic IK Failover (A -> B)",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "arm_a_diagnosed_unreachable": true,
+        "recommended_handoff": true,
+        "arm_b_grasped": true,
+        "cube_lifted": true
+      },
+      "latency_sec": 17.48,
+      "steps_executed": 2,
+      "replan_count": 1,
+      "placement_error_mm": null,
+      "cube_position": [
+        0.453,
+        0.219,
+        0.2
+      ],
+      "diagnostics": {
+        "arm_a": {
+          "fault_category": "unreachable_ik",
+          "recurring_fault_count": 1,
+          "recoverable_by_same_arm": false,
+          "recommended_action": "handoff_other_arm",
+          "summary": "Arm A's IK solver failed because the cube at [0.45, 0.22, 0.025] lies outside its reachable workspace; the task should be handed off to Arm B."
+        }
+      },
+      "supervisor_llm_calls": 2,
+      "diagnostic_llm_calls": 1,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    },
+    {
+      "run": 3,
+      "id": "T8",
+      "name": "No-Op Status Query",
+      "passed": true,
+      "checks": {
+        "no_interrupt": true,
+        "zero_robot_moves": true,
+        "arms_still_home": true,
+        "non_empty_response": true
+      },
+      "latency_sec": 1.82,
+      "steps_executed": 0,
+      "replan_count": 0,
+      "placement_error_mm": null,
+      "cube_position": [
+        -0.001,
+        0.001,
+        0.025
+      ],
+      "diagnostics": {},
+      "supervisor_llm_calls": 1,
+      "diagnostic_llm_calls": 0,
+      "safety_blocks": 0,
+      "deadlocks_detected": 0
+    }
+  ]
+}

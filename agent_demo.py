@@ -54,7 +54,7 @@ def log_agent_event(event: str, details: dict[str, Any]) -> None:
 
 
 def read_arm_sim_logs(arm_id: str, limit: int = 12) -> list[dict[str, Any]]:
-    """Return only recent simulator events relevant to this specific arm."""
+    """Return only recent simulator events for this arm since the last sim_reset."""
     if not SIM_LOG.exists():
         return []
     events: list[dict[str, Any]] = []
@@ -68,11 +68,11 @@ def read_arm_sim_logs(arm_id: str, limit: int = 12) -> list[dict[str, Any]]:
                     rec = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if rec.get("event") == "sim_reset":
+                    events = [rec]
+                    continue
                 details = rec.get("details", {})
-                if details.get("arm") == arm_id or rec.get("event") in (
-                    "sim_reset",
-                    "fault_injected",
-                ):
+                if details.get("arm") == arm_id or rec.get("event") == "fault_injected":
                     if rec.get("event") == "fault_injected":
                         if details.get("type") != "shift_cube" and details.get("arm") != arm_id:
                             continue

@@ -37,13 +37,13 @@ flowchart TD
     summarize --> DONE([End])
 ```
 
-*(The raw compiled LangGraph export is also committed in [`workcell_graph.mmd`](workcell_graph.mmd).)*
+*(Auto-exported LangGraph artifacts are also committed in [`workcell_graph.mmd`](workcell_graph.mmd) and [`workcell_graph.png`](workcell_graph.png).)*
 
 ### Key Features
 - **Decoupled Sim/Control Contract:** `sim_server.py` exposes a REST API (`GET /state`, `POST /command`, `POST /fault`, `POST /reset`) over port `8000` with Lula IK solving and smooth joint-space ramping.
 - **Deterministic Safety Gate:** Enforces pose allowlisting, jam blocking, shared-center-zone mutual exclusion, and empty-handed placement prevention before any arm moves.
 - **Closed-Loop Verification:** Every command is verified against live PhysX state (`ik_success`, `cube_lifted`, `cube_zone`, `jammed`).
-- **Per-Arm Diagnostic Specialists:** On verification failure, only the affected arm's diagnostic agent wakes up, reads its own filtered slice of `demo_logs.jsonl`, classifies the root cause (`unreachable_ik`, `grasp_slip`, `place_miss`, `hardware_jam`), and recommends `retry_same_arm`, `handoff_other_arm`, or `escalate_human`.
+- **Per-Arm Diagnostic Specialists:** On verification failure, only the affected arm's diagnostic agent wakes up, reads its own episode-scoped slice of `demo_logs.jsonl`, classifies the root cause (`unreachable_ik`, `grasp_slip`, `place_miss`, `hardware_jam`), and recommends `retry_same_arm`, `handoff_other_arm`, or `escalate_human`.
 - **Human-in-the-Loop Pause/Resume:** Unrecoverable deadlocks trigger a LangGraph `interrupt()`, allowing an operator to fix the fault and `resume` or `abort` from the exact checkpoint.
 
 ---
@@ -105,7 +105,7 @@ python agent_demo.py
 | `/shift x y z` | Teleport the cube to world coordinates `[x, y, z]` |
 | `/logs` | Tail the last 10 simulator events from `demo_logs.jsonl` |
 | `/agentlogs` | Tail the last 10 orchestrator events from `agent_logs.jsonl` |
-| `/graph` | Re-export the compiled Mermaid StateGraph to `workcell_graph.mmd` |
+| `/graph` | Re-export the compiled Mermaid StateGraph to `workcell_graph.mmd` and `workcell_graph.png` |
 | `exit` | Quit the orchestrator CLI |
 
 ---
@@ -156,3 +156,33 @@ Move Arm A to reach_center.
 Pick up the cube with Arm A; if Arm A cannot reach it, use Arm B instead.
 ```
 - **Expected:** Arm A fails IK -> `[ARM A DIAGNOSTIC AGENT]` recommends `handoff_other_arm` -> Supervisor replans `arm_b(reach_center -> grasp)` and physically lifts the cube (`lifted=True`, `z ≈ 0.20 m`).
+
+---
+
+## Automated Benchmarks
+
+Run the 8-scenario automated evaluation suite against the live Isaac Sim server:
+
+```bat
+python benchmark.py --runs 3
+```
+
+### Latest Results (`gpt-oss-120b`, 3 Trials x 8 Scenarios = 24 Episodes)
+
+- **Overall Pass Rate:** **24/24 (100.0%)** (`69/69` verified physical steps, zero grasp slips)
+- **Mean End-to-End Latency:** `13.72 s`
+- **Mean XY Placement Error:** `22.4 mm` (`10.5 mm` single-arm pick & place; `19.2 mm` 7-step handoff)
+- **LLM Efficiency:** `33` supervisor calls / `6` diagnostic specialist calls (`0` specialist calls on healthy episodes)
+
+| ID | Scenario | Pass Rate | Mean Latency | Sup / Diag LLMs | Mean XY Drop Error |
+| :-: | :--- | :-: | :-: | :-: | :-: |
+| T1 | Single-Arm Pick & Place | 3/3 | 13.29 s | 1 / 0 | 10.5 mm |
+| T2 | 7-Step Dual-Arm Handoff | 3/3 | 26.30 s | 1 / 0 | 19.2 mm |
+| T3 | Shared-Zone Mutual Exclusion | 3/3 | 5.69 s | 1 / 0 | - |
+| T4 | Jam Failover (Arm A -> Arm B) | 3/3 | 7.28 s | 1 / 0 | - |
+| T5 | Jam Deadlock, Pause & Resume | 3/3 | 27.81 s | 2 / 0 | 37.7 mm |
+| T6 | Diagnostic IK Deadlock (0 Waste) | 3/3 | 10.90 s | 2 / 1 | - |
+| T7 | Diagnostic IK Failover (A -> B) | 3/3 | 15.97 s | 2 / 1 | - |
+| T8 | No-Op Status Query | 3/3 | 2.48 s | 1 / 0 | - |
+
+Full per-run outputs are recorded in [`benchmark_report.md`](benchmark_report.md) and [`benchmark_results.json`](benchmark_results.json).
