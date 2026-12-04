@@ -8,6 +8,10 @@ Routine execution stays fast and deterministic, while LLMs handle **global task 
 
 https://github.com/user-attachments/assets/0c33d60e-a25a-41b1-b074-fdee0d3082a2
 
+To replay the scripted 3-act showcase locally with the floating telemetry HUD (while `sim_server.py` is running):
+```
+python demo_showcase.py
+```
 
 ## Architecture
 

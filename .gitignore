@@ -11,3 +11,6 @@ __pycache__/
 # Runtime simulation & agent logs
 demo_logs.jsonl
 agent_logs.jsonl
+
+# Video files
+*.mp4
