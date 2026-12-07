@@ -23,13 +23,18 @@ REPORT_MD = agent_demo.BASE_DIR / "benchmark_report.md"
 def check_simulator_ready() -> None:
     try:
         st = agent_demo.fetch_enriched_state()
+        backend = st.get("backend", "Isaac Sim")
         print(
-            f"[BENCH] Connected to Isaac Sim at {agent_demo.SIM_URL} "
+            f"[BENCH] Connected to {backend} at {agent_demo.SIM_URL} "
             f"(cube_zone={st['cube_zone']})"
         )
     except Exception as exc:
-        print(f"[BENCH ERROR] Cannot reach sim_server.py at {agent_demo.SIM_URL}: {exc}")
-        print("Start Isaac Sim first: cd C:\\isaacsim && python.bat C:\\isaac_demo\\sim_server.py")
+        print(f"[BENCH ERROR] Cannot reach simulator at {agent_demo.SIM_URL}: {exc}")
+        print(
+            "Start a backend first:\n"
+            "  MuJoCo:    python C:\\isaac_demo\\mujoco_sim_server.py\n"
+            "  Isaac Sim: cd C:\\isaacsim && python.bat C:\\isaac_demo\\sim_server.py"
+        )
         sys.exit(1)
 
 

@@ -118,10 +118,12 @@ def fetch_enriched_state() -> dict[str, Any]:
             "jammed": bool(info.get("jammed", False)),
             "busy": bool(info.get("busy", False)),
             "ik_success": bool(info.get("ik_success", True)),
+            "last_error": str(info.get("last_error", "")),
         }
 
     cube_pos = _extract_cube_pos(raw)
     return {
+        "backend": raw.get("backend", "Isaac Sim"),
         "arms": arms_clean,
         "cube_position": cube_pos,
         "cube_zone": classify_cube_zone(cube_pos),
@@ -486,6 +488,31 @@ def safety_gate_node(state: WorkcellState) -> dict[str, Any]:
             "replan_count": state["replan_count"] + 1,
         }
 
+    # Guardrail 5: Block repeated attempts on an arm diagnosed as non-recoverable
+    diag = (state.get("arm_diagnostics") or {}).get(arm_id)
+    if (
+        diag
+        and diag.get("recoverable_by_same_arm") is False
+        and pose in ("reach_center", "grasp")
+    ):
+        reason = (
+            f"DEADLOCK: Blocked repeated '{pose}' on {arm_id} because its diagnostic specialist "
+            f"already marked '{diag.get('fault_category')}' as non-recoverable on the same arm."
+        )
+        print(f"[SAFETY GATE] DEADLOCK -> {reason}")
+        log_agent_event(
+            "deadlock_detected",
+            {
+                "arm": arm_id,
+                "pose": pose,
+                "fault_category": diag.get("fault_category"),
+            },
+        )
+        return {
+            "safety_status": "deadlock",
+            "safety_reason": reason,
+        }
+
     print(f"[SAFETY GATE] APPROVED -> {arm_id} -> {pose}")
     return {"safety_status": "ok", "safety_reason": ""}
 
@@ -511,12 +538,12 @@ def _execute_arm_command(arm_id: Literal["arm_a", "arm_b"], pose: str) -> dict[s
 
     if accepted:
         deadline = time.time() + 15.0
-        time.sleep(0.2)
+        time.sleep(0.15)
         while time.time() < deadline:
             st = fetch_enriched_state()
             if not st["arms"][arm_id]["busy"]:
                 break
-            time.sleep(0.15)
+            time.sleep(0.05)
 
     return {
         "arm": arm_id,
@@ -657,7 +684,8 @@ def verify_node(state: WorkcellState) -> dict[str, Any]:
 
     if not ok:
         if not ik_ok:
-            reason = (
+            sim_err = fresh_world["arms"][arm_id].get("last_error", "")
+            reason = sim_err or (
                 f"IK FAILED: Target for '{expected_pose}' (cube at {fresh_world['cube_position']}) "
                 f"is out of reach for {arm_id}."
             )
