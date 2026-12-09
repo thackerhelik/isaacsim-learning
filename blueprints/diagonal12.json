@@ -1,0 +1,91 @@
+{
+  "name": "diagonal12",
+  "description": "12-block diagonal double-hop stress test (24 relays, 0 spares)",
+  "arms_required": 4,
+  "slots": [
+    {
+      "slot_id": "sw_L1",
+      "column": "sw",
+      "layer": 1,
+      "color": "green",
+      "depends_on": null
+    },
+    {
+      "slot_id": "se_L1",
+      "column": "se",
+      "layer": 1,
+      "color": "yellow",
+      "depends_on": null
+    },
+    {
+      "slot_id": "ne_L1",
+      "column": "ne",
+      "layer": 1,
+      "color": "red",
+      "depends_on": null
+    },
+    {
+      "slot_id": "nw_L1",
+      "column": "nw",
+      "layer": 1,
+      "color": "blue",
+      "depends_on": null
+    },
+    {
+      "slot_id": "sw_L2",
+      "column": "sw",
+      "layer": 2,
+      "color": "green",
+      "depends_on": "sw_L1"
+    },
+    {
+      "slot_id": "se_L2",
+      "column": "se",
+      "layer": 2,
+      "color": "yellow",
+      "depends_on": "se_L1"
+    },
+    {
+      "slot_id": "ne_L2",
+      "column": "ne",
+      "layer": 2,
+      "color": "red",
+      "depends_on": "ne_L1"
+    },
+    {
+      "slot_id": "nw_L2",
+      "column": "nw",
+      "layer": 2,
+      "color": "blue",
+      "depends_on": "nw_L1"
+    },
+    {
+      "slot_id": "sw_L3",
+      "column": "sw",
+      "layer": 3,
+      "color": "green",
+      "depends_on": "sw_L2"
+    },
+    {
+      "slot_id": "se_L3",
+      "column": "se",
+      "layer": 3,
+      "color": "yellow",
+      "depends_on": "se_L2"
+    },
+    {
+      "slot_id": "ne_L3",
+      "column": "ne",
+      "layer": 3,
+      "color": "red",
+      "depends_on": "ne_L2"
+    },
+    {
+      "slot_id": "nw_L3",
+      "column": "nw",
+      "layer": 3,
+      "color": "blue",
+      "depends_on": "nw_L2"
+    }
+  ]
+}

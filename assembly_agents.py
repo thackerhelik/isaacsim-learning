@@ -329,7 +329,7 @@ def compute_routing_advisory(
     used_pads: set[str] = set()
     build_zone_used = False
 
-    build_zone_occupants = [aid for aid, info in arms.items() if info["zone"] == "build_zone" and not info["jammed"]]
+    build_zone_occupants = [aid for aid, info in arms.items() if info["zone"] in ("build_zone", "workspace") and not info["jammed"]]
     pad_occupants: dict[str, list[str]] = {
         pid: [aid for aid, info in arms.items() if info["zone"] == pid and not info["jammed"]]
         for pid in pads
@@ -431,10 +431,13 @@ def compute_routing_advisory(
             bid = sp["block_id"]
             bzone = sp["block_zone"]
             bpos = blocks[bid]["pos"]
-            in_build_xy = abs(bpos[0]) <= 0.18 and abs(bpos[1]) <= 0.18
+            in_build_xy = (abs(bpos[0]) <= 0.18 and abs(bpos[1]) <= 0.18) or bzone == "table_loose"
+            had_miss = (arm_diags.get(aid) or {}).get("fault_category") == "grasp_missed"
 
-            if in_build_xy:
+            if in_build_xy or had_miss:
                 other_in_build = [x for x in build_zone_occupants if x != aid]
+                if had_miss and not other_in_build:
+                    other_in_build = [x for x, xi in arms.items() if x != aid and not xi["jammed"] and xi["zone"] not in ("retreat", "home", "bin")]
                 if build_zone_used or other_in_build:
                     if other_in_build:
                         need_vacate_build = True
@@ -558,6 +561,7 @@ class AssemblyDiagnosisModel(BaseModel):
         "mid_motion_jam",
         "grasp_slip",
         "gripper_stall",
+        "grasp_missed",
         "reach_degradation",
         "placement_drift",
         "block_perturbation",
@@ -775,7 +779,7 @@ def make_supervisor_plan_node(llm: ChatOpenAI):
             and diag.get("fault_category") != "resolved"
             and not (diag.get("fault_category") == "mid_motion_jam" and not world["arms"][aid]["jammed"])
             and not (
-                diag.get("fault_category") in ("grasp_slip", "gripper_stall", "block_perturbation")
+                diag.get("fault_category") in ("grasp_slip", "gripper_stall", "block_perturbation", "grasp_missed")
                 and world["arms"][aid]["holding"] is not None
             )
         }
@@ -1086,7 +1090,7 @@ def safety_gate_node(state: AssemblyState) -> dict[str, Any]:
             bpos = binfo["pos"]
             if abs(bpos[0]) <= 0.18 and abs(bpos[1]) <= 0.18:
                 build_zone_entries += 1
-                blocking = [a for a, ai in arms.items() if a != aid and ai["zone"] == "build_zone"]
+                blocking = [a for a, ai in arms.items() if a != aid and (ai["zone"] == "build_zone" or (ai["zone"] == "workspace" and not ai["jammed"]))]
                 if blocking:
                     if any(arms[a]["jammed"] for a in blocking):
                         return _reject(f"DEADLOCK: {blocking[0]} is jammed inside central build_zone.", deadlock=True)
@@ -1125,7 +1129,7 @@ def safety_gate_node(state: AssemblyState) -> dict[str, Any]:
                 return _reject(f"COLOR MISMATCH: {aid} holds '{held_color}' ({info['holding']}) but '{sid}' requires '{slot['color']}'.")
 
             build_zone_entries += 1
-            blocking = [a for a, ai in arms.items() if a != aid and ai["zone"] == "build_zone"]
+            blocking = [a for a, ai in arms.items() if a != aid and (ai["zone"] == "build_zone" or (ai["zone"] == "workspace" and not ai["jammed"]))]
             if blocking:
                 if any(arms[a]["jammed"] for a in blocking):
                     return _reject(f"DEADLOCK: {blocking[0]} is jammed inside central build_zone.", deadlock=True)
@@ -1293,7 +1297,7 @@ def make_arm_diagnose_node(llm: ChatOpenAI):
         world = payload["world_state"]
         aid = failure["arm"]
         ainfo = world["arms"][aid]
-        arm_logs = read_arm_sim_logs(aid, limit=14)
+        arm_logs = read_arm_sim_logs(aid, limit=4)
 
         # Find any loose/dropped block info relevant to this failure
         loose_blocks = {
@@ -1322,7 +1326,11 @@ def make_arm_diagnose_node(llm: ChatOpenAI):
                 ]
             )
             raw_text = resp.content if isinstance(resp.content, str) else str(resp.content)
-            parsed = AssemblyDiagnosisModel.model_validate(json.loads(_extract_json_block(raw_text)))
+            raw_obj = json.loads(_extract_json_block(raw_text))
+            valid_cats = {"mid_motion_jam","grasp_slip","gripper_stall","grasp_missed","reach_degradation","placement_drift","block_perturbation","ik_unreachable","unknown"}
+            if raw_obj.get("fault_category") not in valid_cats:
+                raw_obj["fault_category"] = "grasp_missed" if "GRASP MISSED" in str(failure.get("error", "")) else "unknown"
+            parsed = AssemblyDiagnosisModel.model_validate(raw_obj)
             diag_dict = parsed.model_dump()
         except Exception as exc:
             ft = failure.get("fault_type", "")
@@ -1345,6 +1353,16 @@ def make_arm_diagnose_node(llm: ChatOpenAI):
                 "summary": f"Fallback diagnosis ({exc}): {failure.get('error', '')}",
             }
 
+        ft = failure.get("fault_type", "")
+        err_s = str(failure.get("error", ""))
+        if ft == "gripper_stall":
+            diag_dict.update({"fault_category": "gripper_stall", "recoverable_by_same_arm": True, "recommended_action": "retry_same_arm"})
+        elif ft == "grasp_missed" or "GRASP MISSED" in err_s:
+            diag_dict.update({"fault_category": "grasp_missed", "recoverable_by_same_arm": True, "recommended_action": "retry_same_arm"})
+        elif ft == "grasp_slip":
+            tb = world["blocks"].get(failure.get("target") or "", {})
+            can_retry = aid in tb.get("reachable_by", [aid])
+            diag_dict.update({"fault_category": "grasp_slip", "recoverable_by_same_arm": can_retry, "recommended_action": "retry_same_arm" if can_retry else "pickup_dropped_by_peer"})
         print(
             f"  [{aid.upper()} DIAGNOSTIC AGENT] category={diag_dict['fault_category']} | "
             f"recoverable={diag_dict['recoverable_by_same_arm']} | action={diag_dict['recommended_action']}"

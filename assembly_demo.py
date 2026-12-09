@@ -119,6 +119,7 @@ class AssemblyHUD:
 
         self._build_ui()
         self._init_graph_async()
+        self._load_blueprint()
         self._refresh_world_state()
         self.root.after(100, self._poll_queue)
 
@@ -283,6 +284,9 @@ class AssemblyHUD:
             lbl.configure(text=f"hold={hold} | z={zone}\nstatus={status}", fg=fg)
 
     def _load_blueprint(self) -> None:
+        if self.running:
+            self._log("[HUD] Stop the active run before switching blueprints.", "warn")
+            return
         path = self.bp_var.get()
         try:
             sim_post("/blueprint", {"path": path})
@@ -292,8 +296,11 @@ class AssemblyHUD:
             self._log(f"[BLUEPRINT ERROR] {exc}", "err")
 
     def _reset_sim(self) -> None:
+        if self.running:
+            self._log("[HUD] Stop the active run before resetting.", "warn")
+            return
         try:
-            sim_post("/reset")
+            sim_post("/reset", {"clear_faults": True})
             self._load_blueprint()
             self._apply_fault_profile()
             self._log("[RESET] Workcell reset & faults cleared.", "info")

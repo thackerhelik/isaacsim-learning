@@ -19,10 +19,10 @@ SIM_LOG = BASE_DIR / "assembly_sim_logs.jsonl"
 
 # Arm kinematics (matching Franka reach envelope with elbow-up analytical IK)
 SHOULDER_Z = 0.34
-L1 = 0.44
-L2 = 0.42
+L1 = 0.48
+L2 = 0.46
 WRIST_LEN = 0.10
-DEFAULT_MAX_REACH = 0.855
+DEFAULT_MAX_REACH = 0.92
 
 BLOCK_HALF = 0.025  # 5 cm cubes
 BLOCK_SIZE = 0.050
@@ -213,11 +213,11 @@ def build_workcell_xml(
         <geom type="capsule" fromto="0 0 0 0 0 0.20" size="0.048" rgba="0.90 0.92 0.95 1"/>
         <body name="{aid}_upper" pos="0 0 0.20" gravcomp="1">
           <joint name="{aid}_j2" type="hinge" axis="-1 0 0" range="-1.8 2.2" damping="6"/>
-          <geom type="capsule" fromto="0 0 0 0 0 0.44" size="0.040" rgba="{rgba}"/>
-          <body name="{aid}_forearm" pos="0 0 0.44" gravcomp="1">
+          <geom type="capsule" fromto="0 0 0 0 0 {L1}" size="0.040" rgba="{rgba}"/>
+          <body name="{aid}_forearm" pos="0 0 {L1}" gravcomp="1">
             <joint name="{aid}_j3" type="hinge" axis="-1 0 0" range="-0.2 2.7" damping="5"/>
-            <geom type="capsule" fromto="0 0 0 0 0 0.42" size="0.034" rgba="0.90 0.92 0.95 1"/>
-            <body name="{aid}_wrist" pos="0 0 0.42" gravcomp="1">
+            <geom type="capsule" fromto="0 0 0 0 0 {L2}" size="0.034" rgba="0.90 0.92 0.95 1"/>
+            <body name="{aid}_wrist" pos="0 0 {L2}" gravcomp="1">
               <joint name="{aid}_j4" type="hinge" axis="-1 0 0" range="-2.8 2.8" damping="3"/>
               <geom type="box" pos="0 0 0.035" size="0.052 0.022 0.020" rgba="0.25 0.30 0.38 1"/>
               <body name="{aid}_fl_body" pos="0 0 0.055" gravcomp="1">
@@ -592,8 +592,11 @@ class AssemblyWorkcell:
 
         pre_pos = np.round(self._get_block_pos(block_id), 3).tolist()
         if impulse is None:
-            ang = self.rng.uniform(0.0, 2.0 * math.pi)
-            mag = self.rng.uniform(0.65, 1.05)
+            if math.hypot(pre_pos[0], pre_pos[1]) > 0.35:
+                ang = math.atan2(-pre_pos[1], -pre_pos[0]) + self.rng.uniform(-1.2, 1.2)
+            else:
+                ang = self.rng.uniform(0.0, 2.0 * math.pi)
+            mag = self.rng.uniform(0.45, 0.72)
             vel = [mag * math.cos(ang), mag * math.sin(ang), 0.18]
         else:
             vel = [float(impulse[0]), float(impulse[1]), float(impulse[2])]
@@ -767,7 +770,11 @@ class AssemblyWorkcell:
             px, py, _ = pinfo["pos"]
             if math.hypot(x - px, y - py) <= 0.10:
                 return pid
-        return "bin"
+        for binfo in self.blocks_cfg.values():
+            hx, hy, _ = binfo["home_pos"]
+            if math.hypot(x - hx, y - hy) <= 0.14:
+                return "bin"
+        return "workspace"
 
     def _freeze_arm_on_jam(self, aid: str, plan: dict[str, Any], release_on_jam: bool) -> None:
         q_now = self._get_arm_q(aid)
@@ -797,11 +804,13 @@ class AssemblyWorkcell:
             kind = req["kind"]
             if kind == "reset":
                 self.reset_world(clear_faults=bool(req.get("clear_faults", False)))
+                if "done" in req: req["done"].set()
             elif kind == "blueprint":
                 with self.lock:
                     self.blueprint = req["blueprint"]
                     self._index_blueprint(self.blueprint)
                 self.reset_world(clear_faults=False)
+                if "done" in req: req["done"].set()
             elif kind == "fault":
                 self._handle_immediate_fault(req)
             elif kind == "fault_schedule":
@@ -1211,11 +1220,15 @@ def make_handler(workcell: AssemblyWorkcell):
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, 400)
                     return
-                workcell.cmd_queue.put({"kind": "blueprint", "blueprint": bp})
+                done = threading.Event()
+                workcell.cmd_queue.put({"kind": "blueprint", "blueprint": bp, "done": done})
+                done.wait(timeout=2.0)
                 self._send_json({"status": "loaded", "name": bp.get("name", "custom")})
 
             elif self.path == "/reset":
-                workcell.cmd_queue.put({"kind": "reset", "clear_faults": bool(data.get("clear_faults", False))})
+                done = threading.Event()
+                workcell.cmd_queue.put({"kind": "reset", "clear_faults": bool(data.get("clear_faults", False)), "done": done})
+                done.wait(timeout=2.0)
                 self._send_json({"status": "queued"})
 
             else:
