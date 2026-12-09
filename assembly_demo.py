@@ -329,7 +329,7 @@ class AssemblyHUD:
     def _schedule_jam(self) -> None:
         aid = self.jam_arm_var.get()
         try:
-            sim_post("/fault_schedule", {"arm": aid, "action": "handoff", "progress": 0.5})
+            sim_post("/fault_schedule", {"arm": aid, "action": "handoff", "fault": "mid_motion_jam", "progress": 0.5})
             self._log(f"[FAULT INJECT] Scheduled mid-motion jam on {aid} (handoff @ 50%)", "warn")
         except Exception as exc:
             self._log(f"[JAM ERROR] {exc}", "err")
@@ -337,7 +337,7 @@ class AssemblyHUD:
     def _unjam_arm(self) -> None:
         aid = self.jam_arm_var.get()
         try:
-            sim_post("/fault", {"arm": aid, "jammed": False})
+            sim_post("/fault", {"type": "unjam_arm", "arm": aid})
             self._log(f"[RECOVERY] Unjammed {aid}", "ok")
             self._refresh_world_state()
         except Exception as exc:

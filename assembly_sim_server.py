@@ -194,7 +194,7 @@ def build_workcell_xml(
             f'    <body name="{bid}" pos="{x:.4f} {y:.4f} {z:.4f}">\n'
             f'      <freejoint name="{bid}_free"/>\n'
             f'      <geom name="{bid}_geom" type="box" size="{BLOCK_HALF} {BLOCK_HALF} {BLOCK_HALF}" '
-            f'mass="0.15" rgba="{rgba}" friction="1.5 0.05 0.01"/>\n'
+            f'mass="0.15" rgba="{rgba}" condim="4" friction="1.5 0.05 0.01" solref="0.01 1" solimp="0.95 0.99 0.001"/>\n'
             f"    </body>"
         )
 
@@ -246,7 +246,7 @@ def build_workcell_xml(
 
     return f"""<mujoco model="multi_arm_assembly_workcell">
   <compiler angle="radian"/>
-  <option timestep="0.005" gravity="0 0 -9.81" integrator="implicitfast"/>
+  <option timestep="0.005" gravity="0 0 -9.81" integrator="implicitfast" cone="elliptic" impratio="10" noslip_iterations="5" noslip_tolerance="1e-6"/>
   <visual>
     <global offwidth="1280" offheight="720"/>
     <headlight diffuse="0.72 0.72 0.72" ambient="0.32 0.32 0.32"/>
@@ -257,7 +257,7 @@ def build_workcell_xml(
   </asset>
   <worldbody>
     <light pos="0 0 3.0" dir="0 0 -1" diffuse="0.88 0.88 0.88"/>
-    <geom name="floor" type="plane" size="2.8 2.8 0.1" material="grid_mat" friction="1.4 0.05 0.01"/>
+    <geom name="floor" type="plane" size="2.8 2.8 0.1" material="grid_mat" condim="4" friction="1.4 0.05 0.01" solref="0.01 1" solimp="0.95 0.99 0.001"/>
 {platform_geom}
 {chr(10).join(pad_geoms)}
 {chr(10).join(col_geoms)}
@@ -711,7 +711,7 @@ class AssemblyWorkcell:
 
             hover_z = max(0.24, tz + 0.14)
             above = np.array([px, py, hover_z])
-            lower = np.array([px, py, tz + 0.006])
+            lower = np.array([px, py, tz + 0.002])
             retract = np.array([px, py, hover_z])
 
             sols = [self._solve_ik_top_down(aid, p) for p in (above, lower, retract)]
