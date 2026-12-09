@@ -38,6 +38,8 @@ COLOR_RGBA = {
     "blue": "0.22 0.56 0.94 1",
     "green": "0.20 0.76 0.42 1",
     "yellow": "0.95 0.74 0.16 1",
+    "purple": "0.66 0.33 0.97 1",
+    "orange": "0.98 0.45 0.09 1",
 }
 
 COLOR_PAD_RGBA = {
@@ -45,6 +47,8 @@ COLOR_PAD_RGBA = {
     "blue": "0.22 0.56 0.94 0.28",
     "green": "0.20 0.76 0.42 0.28",
     "yellow": "0.95 0.74 0.16 0.28",
+    "purple": "0.66 0.33 0.97 0.28",
+    "orange": "0.98 0.45 0.09 0.28",
 }
 
 VALID_FAULTS = (
@@ -119,6 +123,34 @@ def build_layout(num_arms: int) -> tuple[dict[str, Any], dict[str, Any], dict[st
                 "pos": [round((b1[0] + b2[0]) * 0.45, 3), round((b1[1] + b2[1]) * 0.45, 3), 0.0],
                 "arms": [arm_specs[i][0], arm_specs[j][0]],
             }
+    elif num_arms == 6:
+        r_base = 0.86
+        r_pad = 0.60
+        r_col = 0.12
+        names = [
+            ("arm_1", "red", "c1"), ("arm_2", "blue", "c2"), ("arm_3", "green", "c3"),
+            ("arm_4", "yellow", "c4"), ("arm_5", "purple", "c5"), ("arm_6", "orange", "c6"),
+        ]
+        arm_specs = []
+        columns_cfg = {}
+        pads_cfg = {}
+        for idx, (aid, color, col) in enumerate(names):
+            ang = -math.pi / 2 + idx * (math.pi / 3)
+            bx, by = round(r_base * math.cos(ang), 3), round(r_base * math.sin(ang), 3)
+            nxt = (idx + 1) % 6
+            prv = (idx - 1) % 6
+            p_prev = f"pad_{prv + 1}{idx + 1}"
+            p_next = f"pad_{idx + 1}{nxt + 1}"
+            arm_specs.append((aid, color, (bx, by), col, [p_prev, p_next]))
+            columns_cfg[col] = {
+                "xy": [round(r_col * math.cos(ang), 3), round(r_col * math.sin(ang), 3)],
+                "owner": aid,
+            }
+            mid_ang = ang + math.pi / 6
+            pads_cfg[p_next] = {
+                "pos": [round(r_pad * math.cos(mid_ang), 3), round(r_pad * math.sin(mid_ang), 3), 0.0],
+                "arms": [aid, names[nxt][0]],
+            }
     elif num_arms == 2:
         arm_specs = [
             ("arm_1", "red", (0.0, -0.65), "sw", ["pad_c"]),
@@ -132,7 +164,7 @@ def build_layout(num_arms: int) -> tuple[dict[str, Any], dict[str, Any], dict[st
             "ne": {"xy": [0.0, 0.22], "owner": "arm_2"},
         }
     else:
-        raise ValueError(f"Unsupported num_arms={num_arms}. Choose 2, 3, or 4.")
+        raise ValueError(f"Unsupported num_arms={num_arms}. Choose 2, 3, 4, or 6.")
 
     arms_cfg: dict[str, Any] = {}
     for aid, color, (bx, by), col, pads in arm_specs:
@@ -140,7 +172,8 @@ def build_layout(num_arms: int) -> tuple[dict[str, Any], dict[str, Any], dict[st
         theta = math.atan2(bx, -by)
         c, s = math.cos(theta), math.sin(theta)
         bin_positions = []
-        for lx, ly in LOCAL_BIN_OFFSETS:
+        bin_offsets = [(-0.16, -0.34), (0.16, -0.34), (-0.14, -0.52)] if num_arms == 6 else LOCAL_BIN_OFFSETS
+        for lx, ly in bin_offsets:
             wx = bx + c * lx - s * ly
             wy = by + s * lx + c * ly
             bin_positions.append([round(wx, 4), round(wy, 4), BLOCK_HALF])
@@ -1060,7 +1093,8 @@ class AssemblyWorkcell:
 
             for sid, res in slot_results.items():
                 dep = res["depends_on"]
-                res["unlocked"] = dep is None or (dep in slot_results and slot_results[dep]["status"] == "verified")
+                deps = [dep] if isinstance(dep, str) else (list(dep) if isinstance(dep, list) else [])
+                res["unlocked"] = all(d in slot_results and slot_results[d]["status"] == "verified" for d in deps)
 
             # Pad occupancy
             pads_out: dict[str, Any] = {}
@@ -1239,7 +1273,7 @@ def make_handler(workcell: AssemblyWorkcell):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Multi-Arm Block Assembly MuJoCo REST Server.")
-    parser.add_argument("--arms", type=int, default=4, choices=(2, 3, 4), help="Number of robot arms (default: 4).")
+    parser.add_argument("--arms", type=int, default=4, choices=(2, 3, 4, 6), help="Number of robot arms (default: 4).")
     parser.add_argument("--blueprint", type=str, default="", help="Path to blueprint JSON (e.g. blueprints/tower8.json).")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--viewer", action="store_true", help="Open interactive 3D MuJoCo viewer.")

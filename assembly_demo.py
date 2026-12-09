@@ -40,6 +40,8 @@ ARM_META = {
     "arm_2": ("Arm 2 (B)", "#3b82f6"),
     "arm_3": ("Arm 3 (G)", "#22c55e"),
     "arm_4": ("Arm 4 (Y)", "#eab308"),
+    "arm_5": ("Arm 5 (P)", "#a855f7"),
+    "arm_6": ("Arm 6 (O)", "#f97316"),
 }
 
 
@@ -171,7 +173,7 @@ class AssemblyHUD:
         row3 = tk.Frame(ctrl, bg="#0f172a")
         row3.pack(fill="x", pady=(4, 0))
         tk.Label(row3, text="Manual Jam:", fg="#94a3b8", bg="#0f172a", font=("Segoe UI", 8)).pack(side="left")
-        ttk.Combobox(row3, textvariable=self.jam_arm_var, values=["arm_1", "arm_2", "arm_3", "arm_4"], width=7, state="readonly").pack(side="left", padx=4)
+        ttk.Combobox(row3, textvariable=self.jam_arm_var, values=["arm_1", "arm_2", "arm_3", "arm_4", "arm_5", "arm_6"], width=7, state="readonly").pack(side="left", padx=4)
         tk.Button(row3, text="⚡ Schedule Jam", command=self._schedule_jam, bg="#d97706", fg="white", relief="flat", padx=7, font=("Segoe UI", 8, "bold")).pack(side="left", padx=3)
         tk.Button(row3, text="✓ Unjam", command=self._unjam_arm, bg="#0284c7", fg="white", relief="flat", padx=7, font=("Segoe UI", 8, "bold")).pack(side="left", padx=3)
 
