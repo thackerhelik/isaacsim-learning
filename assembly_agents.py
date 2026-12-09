@@ -30,7 +30,7 @@ MERMAID_FILE = BASE_DIR / "assembly_graph.mmd"
 MERMAID_PNG = BASE_DIR / "assembly_graph.png"
 
 MAX_REPLANS_PER_WAVE = 3
-MAX_WAVES = 55
+MAX_WAVES = 80
 
 
 # ---------------------------------------------------------------------------

@@ -485,7 +485,7 @@ def run_benchmark(
                 world = sim_get("/state")
                 total_slots = len(world.get("blueprint", []))
                 init_state = make_initial_state("Build the target blueprint and recover from any faults.", world)
-                config = {"configurable": {"thread_id": f"bench_{run_idx}"}, "recursion_limit": 400}
+                config = {"configurable": {"thread_id": f"bench_{run_idx}"}, "recursion_limit": 650}
 
                 t0 = time.time()
                 waves = 0
