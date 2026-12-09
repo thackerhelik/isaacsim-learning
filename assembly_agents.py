@@ -772,10 +772,10 @@ def make_supervisor_plan_node(llm: ChatOpenAI):
             aid: diag
             for aid, diag in state.get("arm_diagnostics", {}).items()
             if diag
-            and diag.get("category") != "resolved"
-            and not (diag.get("category") == "mid_motion_jam" and not world["arms"][aid]["jammed"])
+            and diag.get("fault_category") != "resolved"
+            and not (diag.get("fault_category") == "mid_motion_jam" and not world["arms"][aid]["jammed"])
             and not (
-                diag.get("category") in ("grasp_slip", "gripper_stall", "block_perturbation")
+                diag.get("fault_category") in ("grasp_slip", "gripper_stall", "block_perturbation")
                 and world["arms"][aid]["holding"] is not None
             )
         }
@@ -1249,7 +1249,7 @@ def verify_wave_node(state: AssemblyState) -> dict[str, Any]:
             print(f"  [VERIFY] OK -> {aid} completed {action}({record['target']})")
             if aid in state.get("arm_diagnostics", {}):
                 resolved_diags[aid] = {
-                    "category": "resolved",
+                    "fault_category": "resolved",
                     "recoverable_by_same_arm": True,
                     "recommended_action": "none",
                 }

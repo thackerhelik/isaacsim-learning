@@ -277,7 +277,7 @@ class AssemblyHUD:
             hold = info.get("holding") or "-"
             zone = info.get("zone") or "home"
             jammed = info.get("jammed", False)
-            diag_cat = (diags or {}).get(aid, {}).get("category", "")
+            diag_cat = (diags or {}).get(aid, {}).get("fault_category", "")
             status = "JAMMED" if jammed else (f"DIAG:{diag_cat}" if diag_cat and diag_cat != "resolved" else "OK")
             fg = "#f87171" if jammed else ("#fbbf24" if "DIAG:" in status else "#e2e8f0")
             lbl.configure(text=f"hold={hold} | z={zone}\nstatus={status}", fg=fg)
@@ -406,8 +406,8 @@ class AssemblyHUD:
 
                     elif "diagnostic" in node_name:
                         for aid, d in (delta.get("arm_diagnostics") or {}).items():
-                            if d and d.get("category") != "resolved":
-                                self.event_q.put(("log", (f"[DIAG {aid}] {d.get('category')} -> {d.get('recommended_action')}", "warn")))
+                            if d and d.get("fault_category") != "resolved":
+                                self.event_q.put(("log", (f"[DIAG {aid}] {d.get('fault_category')} -> {d.get('recommended_action')}", "warn")))
 
             final_world = sim_get("/state")
             elapsed = time.time() - t0
