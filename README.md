@@ -1,19 +1,193 @@
-# Dual-Franka Hierarchical Multi-Agent Orchestrator (Isaac Sim + LangGraph)
+# Hierarchical Multi-Agent Robotic Assembly (MuJoCo / Isaac Sim + LangGraph)
 
-An industrial-style, closed-loop multi-agent robotics controller orchestrating two Franka Panda manipulators in **NVIDIA Isaac Sim** via a **LangGraph StateGraph**.
+An industrial-style, closed-loop multi-agent robotics orchestrator built with **LangGraph** and physics simulation (**MuJoCo** & **NVIDIA Isaac Sim**).
 
-Routine execution stays fast and deterministic, while LLMs handle **global task planning (`supervisor_plan`)** and **per-arm fault diagnosis (`arm_a_diagnose`, `arm_b_diagnose`)** using arm-scoped simulator logs (`demo_logs.jsonl`).
+Deterministic routing, collision-aware parallel wave execution, and closed-form 3D analytical IK keep routine manipulation fast and predictable, while LLM agents handle **global task planning (`supervisor_plan`)** and **parallel per-arm fault diagnosis (`arm_diagnose`)** grounded in live workcell telemetry and structured event logs.
 
-## Demo
+---
+
+## Table of Contents
+1. [4-Arm Cooperative Assembly Workcell (Current — MuJoCo + LangGraph)](#1-4-arm-cooperative-assembly-workcell-current--mujoco--langgraph)
+   - [Architecture](#architecture)
+   - [Repository Structure](#repository-structure)
+   - [Setup & Environment](#setup--environment)
+   - [Running the 4-Arm System](#running-the-4-arm-system)
+   - [Stress Testing & Live Fault Injection](#stress-testing--live-fault-injection)
+   - [4-Arm Assembly Benchmark Results](#4-arm-assembly-benchmark-results)
+2. [Dual-Franka Workcell Foundation (Isaac Sim + LangGraph)](#2-dual-franka-workcell-foundation-isaac-sim--langgraph)
+   - [Demo & Architecture](#demo--architecture)
+   - [Running the Dual-Franka System](#running-the-dual-franka-system)
+   - [Dual-Franka Benchmark Results](#dual-franka-benchmark-results)
+
+---
+
+## 1. 4-Arm Cooperative Assembly Workcell (Current — MuJoCo + LangGraph)
+
+A 4-arm cooperative assembly system (`arm_1`–`arm_4`) that constructs multi-layer block blueprints (`base4`, `stairs6`, `tower8`) across owned build zones and shared transfer pads (`pad_n`, `pad_s`), recovering autonomously from transient grasps slips, gripper stalls, and block perturbations—and escalating hard mechanical jams to a human operator via LangGraph `interrupt()`.
+
+### Architecture
+
+```mermaid
+flowchart TD
+    START([Start]) --> sense["sense<br/>Live Workcell Telemetry"]
+    sense -->|complete or max_waves| summarize["summarize<br/>Final Report"]
+    sense -->|active blueprint| supervisor["supervisor_plan<br/>Parallel Wave Planner"]
+
+    supervisor --> execute["execute_wave<br/>Parallel Arm Execution"]
+    execute --> verify["verify_wave<br/>Physical State Verification"]
+
+    verify -->|deadlock| escalate["escalate_human<br/>HITL interrupt()"]
+    verify -->|faults detected| diag["arm_diagnose (Parallel Send)<br/>Telemetry-Grounded Specialists"]
+    verify -->|all ok & complete| summarize
+    verify -->|all ok & remaining| sense
+
+    diag --> merge["merge_diag<br/>Update Routing Advisory"]
+    merge -->|deadlock| escalate
+    merge -->|recoverable| sense
+
+    escalate -->|resume| sense
+    escalate -->|abort| summarize
+    summarize --> DONE([End])
+```
+
+#### Key Capabilities
+- **3D Analytical IK & Full Trajectory Reachability (`assembly_sim_server.py`):** Closed-form elbow-up top-down IK (`_solve_ik_top_down`) paired with full 3D waypoint checks (`_can_pick_block` across hover, pick, lift, and place poses) prevents infinite retry loops on out-of-reach or perturbed blocks.
+- **Deterministic Multi-Hop Routing (`compute_routing_advisory`):** Automatically plans shortest-path block transfers across arms and shared transfer pads (`pad_n`, `pad_s`) while respecting zone ownership and mutual exclusion.
+- **Parallel Wave Execution & Verification:** Dispatches conflict-free actions (`pick`, `handoff`, `place`, `retreat`) simultaneously across arms and verifies physical slot occupancy, gripper state, and placement error after every wave.
+- **Telemetry-Grounded Per-Arm Diagnostics (`assembly_agents.py`):** Fans out parallel diagnostic workers on wave failures, grounding root-cause classification (`grasp_slip`, `gripper_stall`, `place_miss`, `ik_failed`, `jam_arm`) against ground-truth telemetry (`max_reach`, `placement_drift`, `jammed`) to eliminate false deadlocks.
+- **Human-in-the-Loop (HITL) Deadlock Escalation:** Detects topological deadlocks (e.g., a jammed arm blocking its exclusive build column) and pauses via LangGraph `interrupt()` until an operator clears the fault and resumes execution.
+
+---
+
+### Repository Structure
+
+```text
+├── assembly_sim_server.py   # MuJoCo 4-arm physics server, 3D analytical IK, and REST API
+├── assembly_agents.py       # Parallel LangGraph planner, routing advisory, diagnostics, and HITL
+├── assembly_demo.py         # Live telemetry HUD (--mode hud) and stress benchmark (--mode benchmark)
+├── plot_benchmark.py        # 4-panel Matplotlib benchmark chart generator
+├── blueprints/
+│   ├── base4.json           # 4-block single-layer foundation blueprint
+│   ├── stairs6.json         # 6-block stepped 2-layer blueprint
+│   └── tower8.json          # 8-block multi-tier tower blueprint
+├── sim_server.py            # Dual-Franka Isaac Sim REST server (v1 prototype)
+├── agent_demo.py            # Dual-Franka LangGraph CLI orchestrator (v1 prototype)
+├── demo_showcase.py         # Scripted 3-act Dual-Franka showcase with HUD
+└── benchmark.py             # Dual-Franka 8-scenario evaluation suite
+```
+
+---
+
+### Setup & Environment
+
+#### 1. Create the Virtual Environment (Python 3.11)
+```bat
+cd C:\isaac_demo
+py -3.11 -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+pip install mujoco matplotlib
+```
+
+#### 2. Configure `.env`
+Create `C:\isaac_demo\.env` (excluded via `.gitignore`):
+```env
+LLM_MODEL=your-model-name
+OPENAI_BASE_URL=https://your-endpoint/api/v1
+OPENAI_API_KEY=your-api-key
+SIM_URL=[http://127.0.0.1:8000](http://127.0.0.1:8000)
+```
+
+---
+
+### Running the 4-Arm System
+
+The 4-arm assembly system runs across two terminals inside your `.venv` environment.
+
+#### Terminal 1 — Start the MuJoCo Simulation Server
+```bat
+cd C:\isaac_demo
+.venv\Scripts\activate
+python assembly_sim_server.py
+```
+Wait until the console confirms the HTTP server is listening on `http://127.0.0.1:8000`.
+
+#### Terminal 2 — Launch Live HUD or Automated Benchmark
+
+**Option A: Interactive Live Telemetry HUD**
+```bat
+cd C:\isaac_demo
+.venv\Scripts\activate
+python assembly_demo.py --mode hud --blueprint blueprints/base4.json
+```
+*(Swap `--blueprint` with `blueprints/stairs6.json` or `blueprints/tower8.json`.)*
+
+**Option B: Run the 12-Episode Benchmark Suite & Plot Results**
+```bat
+cd C:\isaac_demo
+.venv\Scripts\activate
+python assembly_demo.py --mode benchmark --blueprints blueprints/base4.json blueprints/stairs6.json blueprints/tower8.json --seeds 42 43 44 --auto-unjam --out benchmark_hitl
+python plot_benchmark.py --csv benchmark_hitl.csv --out benchmark_100pct.png
+```
+
+#### Benchmark CLI Flags
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--mode` | `hud` | Run mode: `hud` or `benchmark` |
+| `--blueprint` | `blueprints/base4.json` | Target blueprint for `hud` mode |
+| `--blueprints` | `base4.json stairs6.json` | List of blueprints for `benchmark` mode |
+| `--seeds` | `42 43 44` | Random seeds for noisy stochastic episodes |
+| `--no-clean` | `False` | Skip clean baseline episodes in benchmark mode |
+| `--slip` | `0.12` | Probability of `grasp_slip` during arm motion |
+| `--stall` | `0.12` | Probability of `gripper_stall` when closing fingers |
+| `--perturb` | `0.08` | Probability of `block_perturbation` impulse |
+| `--auto-unjam` | `False` | Simulate operator `unjam_arm` + resume on `interrupt()` |
+| `--out` | `benchmark_results` | Output file prefix for `.csv` and `.json` exports |
+
+---
+
+### Stress Testing & Live Fault Injection
+
+#### High-Noise Stress Test (2x+ Fault Density)
+Run noisy episodes with elevated slip/stall/perturbation probabilities (`MAX_WAVES = 80`, `recursion_limit = 650`):
+```bat
+python assembly_demo.py --mode benchmark --no-clean --blueprints blueprints/stairs6.json blueprints/tower8.json --seeds 42 43 44 45 46 --slip 0.25 --stall 0.25 --perturb 0.15 --auto-unjam --out stress_high_noise
+```
+
+#### Live Fault Injection via REST API (`/fault`)
+While any episode is running, you can inject or clear faults from a separate terminal:
+```bat
+:: Inject a hard mechanical jam on arm_1
+python -c "import urllib.request, json; req=urllib.request.Request('[http://127.0.0.1:8000/fault](http://127.0.0.1:8000/fault)', data=json.dumps({'type':'jam_arm','arm':'arm_1'}).encode(), headers={'Content-Type':'application/json'}); print(urllib.request.urlopen(req).read().decode())"
+
+:: Clear the mechanical jam on arm_1
+python -c "import urllib.request, json; req=urllib.request.Request('[http://127.0.0.1:8000/fault](http://127.0.0.1:8000/fault)', data=json.dumps({'type':'unjam_arm','arm':'arm_1'}).encode(), headers={'Content-Type':'application/json'}); print(urllib.request.urlopen(req).read().decode())"
+```
+Supported `/fault` types: `jam_arm`, `unjam_arm`, `grasp_slip`, `block_perturbation`, and `reach_degradation`.
+
+---
+
+### 4-Arm Assembly Benchmark Results
+
+Across **12 episodes** (`base4`, `stairs6`, `tower8` — clean baseline + noisy seeds `42, 43, 44` at `slip=0.12`, `stall=0.12`, `perturb=0.08`), the controller achieved **100.0% completion** and **100.0% autonomous recovery** (`0.00` operator interventions):
+
+| Blueprint | Completion (Clean / Noisy) | Mean Waves (Clean / Noisy) | Avg Faults Recovered (Noisy) | Mean Wall-Clock (Clean / Noisy) | Mean XY Error (Clean / Noisy) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`base4`** | 100% / 100% | 13.0 / 19.0 | 6.3 | 31.0s / 51.0s | 0.53 mm / 2.50 mm |
+| **`stairs6`** | 100% / 100% | 18.0 / 25.7 | 7.3 | 38.4s / 64.5s | 0.48 mm / 1.21 mm |
+| **`tower8`** | 100% / 100% | 21.0 / 30.7 | 13.0 | 50.5s / 94.4s | 0.49 mm / 1.88 mm |
+
+- **Deterministic HITL Jam Verification:** Verified end-to-end topological deadlock detection when `arm_1` (sole owner of `sw_L1`) suffers a hard `jam_arm` fault—pausing at `interrupt()`, clearing via `/fault` (`unjam_arm`), and completing assembly (`100.0%` completion, `1.00` operator intervention).
+
+---
+
+## 2. Dual-Franka Workcell Foundation (Isaac Sim + LangGraph)
+
+The initial dual-manipulator prototype orchestrating two Franka Panda arms in **NVIDIA Isaac Sim (6.2)** with Lula kinematics, deterministic safety gating, per-arm diagnostic specialists, and interactive CLI operator shortcuts.
+
+### Demo & Architecture
 
 https://github.com/user-attachments/assets/0c33d60e-a25a-41b1-b074-fdee0d3082a2
-
-To replay the scripted 3-act showcase locally with the floating telemetry HUD (while `sim_server.py` is running):
-```
-python demo_showcase.py
-```
-
-## Architecture
 
 ```mermaid
 flowchart TD
@@ -46,65 +220,30 @@ flowchart TD
     summarize --> DONE([End])
 ```
 
-*(Auto-exported LangGraph artifacts are also committed in [`workcell_graph.mmd`](workcell_graph.mmd) and [`workcell_graph.png`](workcell_graph.png).)*
-
-### Key Features
-- **Decoupled Sim/Control Contract:** `sim_server.py` exposes a REST API (`GET /state`, `POST /command`, `POST /fault`, `POST /reset`) over port `8000` with Lula IK solving and smooth joint-space ramping.
-- **Deterministic Safety Gate:** Enforces pose allowlisting, jam blocking, shared-center-zone mutual exclusion, and empty-handed placement prevention before any arm moves.
-- **Closed-Loop Verification:** Every command is verified against live PhysX state (`ik_success`, `cube_lifted`, `cube_zone`, `jammed`).
-- **Per-Arm Diagnostic Specialists:** On verification failure, only the affected arm's diagnostic agent wakes up, reads its own episode-scoped slice of `demo_logs.jsonl`, classifies the root cause (`unreachable_ik`, `grasp_slip`, `place_miss`, `hardware_jam`), and recommends `retry_same_arm`, `handoff_other_arm`, or `escalate_human`.
-- **Human-in-the-Loop Pause/Resume:** Unrecoverable deadlocks trigger a LangGraph `interrupt()`, allowing an operator to fix the fault and `resume` or `abort` from the exact checkpoint.
+*(Compiled graph artifacts are saved in [`workcell_graph.mmd`](workcell_graph.mmd) and [`workcell_graph.png`](workcell_graph.png).)*
 
 ---
 
-## Setup
+### Running the Dual-Franka System
 
-### Prerequisites
-- NVIDIA Isaac Sim (6.2) with Franka Panda assets and Lula kinematics
-- Python 3.11 (for the LangGraph orchestrator environment)
-- An OpenAI-compatible LLM endpoint
-
-### 1. Create the Agent Environment (Python 3.11)
-```bat
-cd C:\isaac_demo
-py -3.11 -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-### 2. Configure `.env`
-Create `C:\isaac_demo\.env` (never commit this file):
-```env
-LLM_MODEL=your-model-name
-OPENAI_BASE_URL=https://your-endpoint/api/v1
-OPENAI_API_KEY=your-api-key
-SIM_URL=[http://127.0.0.1:8000](http://127.0.0.1:8000)
-```
-
----
-
-## Running the System (Two Terminals)
-
-### Terminal 1 — Start Isaac Sim Server
-Open a Command Prompt in your Isaac Sim installation directory and launch `sim_server.py` with Isaac Sim's bundled Python:
+#### Terminal 1 — Start Isaac Sim Server
 ```bat
 cd C:\isaacsim
 python.bat C:\isaac_demo\sim_server.py
 ```
-Wait until the viewport loads both Franka Panda arms and the console prints that the REST server is listening on `http://127.0.0.1:8000`.
 
-### Terminal 2 — Start the Multi-Agent Orchestrator
-Open a second Command Prompt in `C:\isaac_demo`:
+#### Terminal 2 — Start the Orchestrator CLI or Showcase
 ```bat
 cd C:\isaac_demo
 .venv\Scripts\activate
 python agent_demo.py
 ```
+To replay the scripted 3-act showcase with the floating telemetry HUD:
+```bat
+python demo_showcase.py
+```
 
----
-
-## Operator Shortcuts
-
+#### Interactive CLI Operator Shortcuts (`agent_demo.py`)
 | Command | Action |
 | :--- | :--- |
 | `/state` | Print ground-truth arm poses, jam flags, cube coordinates, zone, and lift status |
@@ -119,69 +258,13 @@ python agent_demo.py
 
 ---
 
-## Verified Demo Scenarios
-
-### 1. Single-Arm Pick and Place
-```text
-/reset
-Pick up the cube and place it on Arm A's side.
-```
-- **Expected:** Plans `arm_a(reach_center -> grasp -> place_arm_a_side)` in a single pass with zero retries. Cube lands near `[0.0, -0.35, 0.025]` (`arm_a_side`, `lifted=False`).
-
-### 2. Full 7-Step Dual-Arm Cube Handoff
-*(Run immediately after Test 1, with the cube on Arm A's side.)*
-```text
-Move the cube from Arm A's side to Arm B's side.
-```
-- **Expected:** Executes `arm_a(reach_center -> grasp -> place_center -> retreat)` followed by `arm_b(reach_center -> grasp -> place_arm_b_side)`. Cube settles near `[0.0, 0.35, 0.025]` (`arm_b_side`, `lifted=False`).
-
-### 3. Jam Deadlock, Human-in-the-Loop Pause, and Resume
-```text
-/reset
-/shift 0.0 -0.35 0.05
-/jam b
-Move the cube from Arm A's side to Arm B's side.
-```
-- **Expected:** Supervisor flags a deadlock before moving Arm A and pauses at `interrupt()`.
-- **Recover:**
-```text
-/unjam b
-resume
-```
-- **Expected:** Graph resumes, re-senses `arm_b(jam=False)`, and completes the full 7-step transfer automatically.
-
-### 4. Per-Arm Diagnostic Specialist — Mandated Arm Deadlock (Zero Wasted Retries)
-```text
-/reset
-/shift 0.45 0.22 0.05
-Move Arm A to reach_center.
-```
-- **Expected:** Arm A attempts `reach_center` -> Lula IK fails -> `[ARM A DIAGNOSTIC AGENT]` reads `demo_logs.jsonl`, identifies `unreachable_ik` (`recoverable=False`, `action=handoff_other_arm`) -> Supervisor immediately pauses on deadlock in 1 pass instead of retrying. Type `abort` to exit the pause.
-
-### 5. Per-Arm Diagnostic Specialist — Autonomous Failover (Arm A -> Arm B)
-```text
-/reset
-/shift 0.45 0.22 0.05
-Pick up the cube with Arm A; if Arm A cannot reach it, use Arm B instead.
-```
-- **Expected:** Arm A fails IK -> `[ARM A DIAGNOSTIC AGENT]` recommends `handoff_other_arm` -> Supervisor replans `arm_b(reach_center -> grasp)` and physically lifts the cube (`lifted=True`, `z ≈ 0.20 m`).
-
----
-
-## Automated Benchmarks
-
-Run the 8-scenario automated evaluation suite against the live Isaac Sim server:
+### Dual-Franka Benchmark Results
 
 ```bat
 python benchmark.py --runs 3
 ```
 
-### Latest Results (`gpt-oss-120b`, 3 Trials x 8 Scenarios = 24 Episodes)
-
-- **Overall Pass Rate:** **24/24 (100.0%)** (`69/69` verified physical steps, zero grasp slips)
-- **Mean End-to-End Latency:** `13.72 s`
-- **Mean XY Placement Error:** `22.4 mm` (`10.5 mm` single-arm pick & place; `19.2 mm` 7-step handoff)
-- **LLM Efficiency:** `33` supervisor calls / `6` diagnostic specialist calls (`0` specialist calls on healthy episodes)
+**Results (`gpt-oss-120b`, 3 Trials x 8 Scenarios = 24 Episodes): 24/24 (100.0%) Pass Rate** (`69/69` verified physical steps, `13.72 s` mean latency, `22.4 mm` mean XY placement error).
 
 | ID | Scenario | Pass Rate | Mean Latency | Sup / Diag LLMs | Mean XY Drop Error |
 | :-: | :--- | :-: | :-: | :-: | :-: |
@@ -193,5 +276,3 @@ python benchmark.py --runs 3
 | T6 | Diagnostic IK Deadlock (0 Waste) | 3/3 | 10.90 s | 2 / 1 | - |
 | T7 | Diagnostic IK Failover (A -> B) | 3/3 | 15.97 s | 2 / 1 | - |
 | T8 | No-Op Status Query | 3/3 | 2.48 s | 1 / 0 | - |
-
-Full per-run outputs are recorded in [`benchmark_report.md`](benchmark_report.md) and [`benchmark_results.json`](benchmark_results.json).
