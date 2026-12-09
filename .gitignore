@@ -14,3 +14,6 @@ agent_logs.jsonl
 
 # Video files
 *.mp4
+
+# Log files
+*.jsonl

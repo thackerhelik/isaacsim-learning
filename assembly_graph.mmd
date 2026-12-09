@@ -1,0 +1,40 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	sense(sense)
+	supervisor_plan(supervisor_plan)
+	peer_negotiate(peer_negotiate)
+	safety_gate(safety_gate)
+	arm_worker(arm_worker)
+	verify_wave(verify_wave)
+	arm_diagnose(arm_diagnose)
+	merge_diagnostics(merge_diagnostics)
+	escalate_human(escalate_human)
+	summarize(summarize)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> sense;
+	arm_diagnose --> merge_diagnostics;
+	arm_worker --> verify_wave;
+	escalate_human -.-> sense;
+	escalate_human -.-> summarize;
+	merge_diagnostics -.-> escalate_human;
+	merge_diagnostics -.-> sense;
+	peer_negotiate --> safety_gate;
+	safety_gate -.-> arm_worker;
+	safety_gate -.-> escalate_human;
+	safety_gate -.-> summarize;
+	safety_gate -.-> supervisor_plan;
+	sense -.-> summarize;
+	sense -.-> supervisor_plan;
+	supervisor_plan --> peer_negotiate;
+	verify_wave -.-> arm_diagnose;
+	verify_wave -.-> sense;
+	verify_wave -.-> summarize;
+	summarize --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc

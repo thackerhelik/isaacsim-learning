@@ -1,0 +1,11 @@
+{
+  "name": "base4",
+  "description": "4-block color-swapped base: 2 adjacent 1-hop relays + 2 diagonal 2-hop relays",
+  "arms_required": 4,
+  "slots": [
+    {"slot_id": "sw_L1", "column": "sw", "layer": 1, "color": "green",  "depends_on": null},
+    {"slot_id": "se_L1", "column": "se", "layer": 1, "color": "yellow", "depends_on": null},
+    {"slot_id": "ne_L1", "column": "ne", "layer": 1, "color": "blue",   "depends_on": null},
+    {"slot_id": "nw_L1", "column": "nw", "layer": 1, "color": "red",    "depends_on": null}
+  ]
+}

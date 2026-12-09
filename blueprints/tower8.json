@@ -1,0 +1,15 @@
+{
+  "name": "tower8",
+  "description": "8-block 2-tier tower: Layer 1 uses 1-hop relays, Layer 2 forces 2-hop diagonal relays (1 spare per color)",
+  "arms_required": 4,
+  "slots": [
+    {"slot_id": "sw_L1", "column": "sw", "layer": 1, "color": "blue",   "depends_on": null},
+    {"slot_id": "se_L1", "column": "se", "layer": 1, "color": "green",  "depends_on": null},
+    {"slot_id": "ne_L1", "column": "ne", "layer": 1, "color": "yellow", "depends_on": null},
+    {"slot_id": "nw_L1", "column": "nw", "layer": 1, "color": "red",    "depends_on": null},
+    {"slot_id": "sw_L2", "column": "sw", "layer": 2, "color": "green",  "depends_on": "sw_L1"},
+    {"slot_id": "se_L2", "column": "se", "layer": 2, "color": "yellow", "depends_on": "se_L1"},
+    {"slot_id": "ne_L2", "column": "ne", "layer": 2, "color": "red",    "depends_on": "ne_L1"},
+    {"slot_id": "nw_L2", "column": "nw", "layer": 2, "color": "blue",   "depends_on": "nw_L1"}
+  ]
+}
