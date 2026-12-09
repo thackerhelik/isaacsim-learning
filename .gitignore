@@ -17,3 +17,10 @@ agent_logs.jsonl
 
 # Log files
 *.jsonl
+
+# Benchmark outputs and runtime logs
+benchmark*.csv
+benchmark*.json
+benchmark*.png
+*.jsonl
+__pycache__/

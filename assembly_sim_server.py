@@ -473,6 +473,12 @@ class AssemblyWorkcell:
         bx, by, _ = self.arms_cfg[aid]["base_pos"]
         return math.hypot(float(xyz[0]) - bx, float(xyz[1]) - by) <= self.arms[aid]["max_reach"]
 
+    def _can_pick_block(self, aid: str, bpos: np.ndarray) -> bool:
+        hover_z = max(0.24, float(bpos[2]) + 0.14)
+        hover = np.array([bpos[0], bpos[1], hover_z])
+        pick = np.array([bpos[0], bpos[1], max(BLOCK_HALF, float(bpos[2]))])
+        return self._solve_ik_top_down(aid, hover)[0] and self._solve_ik_top_down(aid, pick)[0]
+
     def _solve_ik_top_down(self, aid: str, target_xyz: np.ndarray) -> tuple[bool, np.ndarray]:
         """Analytical elbow-up IK for arbitrary base yaw, keeping gripper pointing straight down (-Z)."""
         bx, by, _ = self.arms_cfg[aid]["base_pos"]
@@ -1086,7 +1092,7 @@ class AssemblyWorkcell:
                     "pos": np.round(pos, 3).tolist(),
                     "held_by": held_lookup.get(bid),
                     "zone": zone,
-                    "reachable_by": [aid for aid in self.arm_ids if self._can_reach_xy(aid, pos)],
+                    "reachable_by": [aid for aid in self.arm_ids if self._can_pick_block(aid, pos)],
                 }
 
             arms_out = {

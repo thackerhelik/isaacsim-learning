@@ -167,15 +167,18 @@ def _arm_can_place_slot(world: dict[str, Any], aid: str, slot: dict[str, Any], a
     info = world["arms"][aid]
     if info["jammed"]:
         return False
-    diag = arm_diags.get(aid)
-    if diag and diag.get("recoverable_by_same_arm") is False and diag.get("fault_category") in (
-        "reach_degradation",
-        "placement_drift",
-    ):
-        return False
     bx, by, _ = info["base_pos"]
     tx, ty, _ = slot["target_pos"]
-    return math.hypot(tx - bx, ty - by) <= info["max_reach"]
+    if math.hypot(tx - bx, ty - by) > info["max_reach"]:
+        return False
+    drift = info.get("placement_drift") or [0.0, 0.0]
+    has_real_drift = math.hypot(drift[0], drift[1]) > 0.015
+    diag = arm_diags.get(aid)
+    if diag and diag.get("recoverable_by_same_arm") is False:
+        cat = diag.get("fault_category")
+        if cat == "placement_drift" and has_real_drift:
+            return False
+    return True
 
 
 def compute_routing_advisory(

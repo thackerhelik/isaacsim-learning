@@ -26,6 +26,8 @@ from typing import Any
 import requests
 from dotenv import load_dotenv
 
+from langgraph.types import Command
+
 import assembly_agents as aa
 
 load_dotenv()
@@ -80,9 +82,9 @@ def make_initial_state(goal: str, world: dict[str, Any]) -> dict[str, Any]:
 
 def compute_mean_xy_error_mm(world: dict[str, Any]) -> float:
     errs = [
-        float(s["xy_error_m"]) * 1000.0
+        float(s["xy_error_mm"])
         for s in world.get("blueprint", [])
-        if s.get("status") == "verified" and s.get("xy_error_m") is not None
+        if s.get("status") == "verified" and s.get("xy_error_mm") is not None
     ]
     return round(statistics.mean(errs), 2) if errs else 0.0
 
@@ -306,9 +308,16 @@ class AssemblyHUD:
         except ValueError:
             seed = 42
         payload = (
-            {"enabled": True, "seed": seed, "grasp_slip": 0.12, "gripper_stall": 0.12, "block_perturbation": 0.08}
+            {
+                "seed": seed,
+                "probs": {
+                    "grasp_slip": 0.12,
+                    "gripper_stall": 0.12,
+                    "block_perturbation": 0.08,
+                },
+            }
             if enabled
-            else {"enabled": False, "seed": seed, "grasp_slip": 0.0, "gripper_stall": 0.0, "block_perturbation": 0.0}
+            else {"seed": seed, "probs": {}}
         )
         try:
             sim_post("/fault_profile", payload)
@@ -355,7 +364,7 @@ class AssemblyHUD:
             self.thread_counter += 1
             config = {
                 "configurable": {"thread_id": f"hud_{self.thread_counter}"},
-                "recursion_limit": 200,
+                "recursion_limit": 400,
             }
             init_state = make_initial_state("Build the target blueprint and recover from any faults.", world)
 
@@ -434,22 +443,29 @@ class AssemblyHUD:
 def run_benchmark(
     blueprints: list[str],
     seeds: list[int],
-    include_clean: bool,
-    slip_rate: float,
-    stall_rate: float,
-    perturb_rate: float,
-    out_prefix: str,
+    include_clean: bool = True,
+    slip_rate: float = 0.12,
+    stall_rate: float = 0.12,
+    perturb_rate: float = 0.08,
+    out_prefix: str = "benchmark",
+    auto_unjam: bool = False,
 ) -> None:
     model = aa.build_model()
     graph = aa.build_assembly_graph(model)
 
     profiles: list[tuple[str, dict[str, Any]]] = []
     if include_clean:
-        profiles.append(("clean", {"enabled": False, "grasp_slip": 0.0, "gripper_stall": 0.0, "block_perturbation": 0.0}))
+        profiles.append(("clean", {"probs": {}}))
     profiles.append(
         (
             f"noisy_{slip_rate}_{stall_rate}_{perturb_rate}",
-            {"enabled": True, "grasp_slip": slip_rate, "gripper_stall": stall_rate, "block_perturbation": perturb_rate},
+            {
+                "probs": {
+                    "grasp_slip": slip_rate,
+                    "gripper_stall": stall_rate,
+                    "block_perturbation": perturb_rate,
+                }
+            },
         )
     )
 
@@ -469,27 +485,55 @@ def run_benchmark(
                 world = sim_get("/state")
                 total_slots = len(world.get("blueprint", []))
                 init_state = make_initial_state("Build the target blueprint and recover from any faults.", world)
-                config = {"configurable": {"thread_id": f"bench_{run_idx}"}, "recursion_limit": 220}
+                config = {"configurable": {"thread_id": f"bench_{run_idx}"}, "recursion_limit": 400}
 
                 t0 = time.time()
                 waves = 0
                 arm_actions = 0
                 faults = 0
+                operator_interventions = 0
                 status = "completed"
+                stream_input: Any = init_state
 
                 try:
-                    for update in graph.stream(init_state, config=config, stream_mode="updates"):
-                        for node_name, delta in update.items():
-                            if not isinstance(delta, dict):
-                                continue
-                            if node_name == "verify_wave":
-                                waves += 1
-                                hist = delta.get("executed_history") or []
-                                if hist:
-                                    arm_actions = len(hist)
-                                faults += len(delta.get("wave_failures") or [])
-                            elif node_name == "supervisor_plan" and delta.get("safety_status") == "deadlock":
-                                status = "deadlock"
+                    while True:
+                        for update in graph.stream(stream_input, config=config, stream_mode="updates"):
+                            for node_name, delta in update.items():
+                                if not isinstance(delta, dict):
+                                    continue
+                                if node_name == "verify_wave":
+                                    waves += 1
+                                    hist = delta.get("executed_history") or []
+                                    if hist:
+                                        arm_actions = len(hist)
+                                    faults += len(delta.get("wave_failures") or [])
+
+                        intr = aa.get_interrupt_payload(graph, config)
+                        if intr is None:
+                            break
+
+                        reason = intr.get("reason", "deadlock")
+                        if not auto_unjam:
+                            status = f"escalated:{reason}"
+                            break
+
+                        if operator_interventions >= 10:
+                            status = f"max_interventions:{reason}"
+                            break
+
+                        # Simulated operator: unjam any jammed arms and resume
+                        cur_world = sim_get("/state")
+                        unjammed = []
+                        for aid, info in (cur_world.get("arms") or {}).items():
+                            if info.get("jammed"):
+                                sim_post("/fault", {"type": "unjam_arm", "arm": aid})
+                                unjammed.append(aid)
+                        if unjammed:
+                            time.sleep(0.15)
+                        operator_interventions += 1
+                        print(f"  [AUTO-UNJAM #{operator_interventions}] Cleared {unjammed or 'none'} ({reason}) -> resuming")
+                        stream_input = Command(resume="retry")
+
                 except Exception as exc:
                     status = f"error:{exc}"
 
@@ -505,6 +549,8 @@ def run_benchmark(
                     "profile": prof_name,
                     "seed": seed,
                     "completed": completed,
+                    "autonomous": completed and operator_interventions == 0,
+                    "operator_interventions": operator_interventions,
                     "verified_slots": verified,
                     "total_slots": total_slots,
                     "waves": waves,
@@ -530,8 +576,13 @@ def run_benchmark(
 
     # Print summary
     comp_rate = (sum(1 for r in rows if r["completed"]) / len(rows) * 100.0) if rows else 0.0
+    auto_rate = (sum(1 for r in rows if r["autonomous"]) / len(rows) * 100.0) if rows else 0.0
+    avg_int = (sum(r["operator_interventions"] for r in rows) / len(rows)) if rows else 0.0
     print("\n================ BENCHMARK SUMMARY ================")
-    print(f"Episodes: {len(rows)} | Completion Rate: {comp_rate:.1f}% | Exported: {csv_path}, {json_path}")
+    print(
+        f"Episodes: {len(rows)} | Completed: {comp_rate:.1f}% | Autonomous: {auto_rate:.1f}% "
+        f"| Avg Interventions: {avg_int:.2f} | Exported: {csv_path}, {json_path}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -548,6 +599,7 @@ def main() -> None:
     parser.add_argument("--stall", type=float, default=0.12)
     parser.add_argument("--perturb", type=float, default=0.08)
     parser.add_argument("--out", default="benchmark_results", help="Output filename prefix for CSV/JSON")
+    parser.add_argument("--auto-unjam", action="store_true", help="Simulate operator unjam + retry on interrupt()")
     args = parser.parse_args()
 
     if args.mode == "hud":
@@ -561,6 +613,7 @@ def main() -> None:
             stall_rate=args.stall,
             perturb_rate=args.perturb,
             out_prefix=args.out,
+            auto_unjam=args.auto_unjam,
         )
 
 
