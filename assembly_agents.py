@@ -30,7 +30,7 @@ MERMAID_FILE = BASE_DIR / "assembly_graph.mmd"
 MERMAID_PNG = BASE_DIR / "assembly_graph.png"
 
 MAX_REPLANS_PER_WAVE = 3
-MAX_WAVES = 80
+MAX_WAVES = 200
 
 
 # ---------------------------------------------------------------------------
@@ -297,7 +297,22 @@ def compute_routing_advisory(
             )
             continue
 
-        candidates.sort(key=lambda x: (x[0], x[1], x[2], x[3], x[4]))
+        other_ready_arms = {
+            s["owner_arm"]
+            for s in world["blueprint"]
+            if s["slot_id"] != sid and s.get("status") != "verified" and s.get("unlocked") and s["color"] == need_color
+        }
+        candidates.sort(
+            key=lambda x: (
+                1 if (x[0] == 0 and x[5] != owner and x[5] in other_ready_arms) else 0,
+                1 if x[0] == 2 else 0,
+                x[2] + x[1],
+                x[0],
+                x[1],
+                x[3],
+                x[4],
+            )
+        )
         tier, _, _, _, best_bid, actor_arm, best_path = candidates[0]
         assigned_blocks.add(best_bid)
         slot_plans.append(
@@ -377,7 +392,11 @@ def compute_routing_advisory(
                 or [x for x in pad_occupants.get(next_pad, []) if x != aid]
             ):
                 alt_path = _shortest_arm_path(adj, aid, sp["owner_arm"], blocked_first_pad=next_pad)
-                next_pad = alt_path[0][1] if (alt_path and len(alt_path) > 1) else None
+                next_pad = (
+                    alt_path[0][1]
+                    if (alt_path and len(alt_path) > 1 and (len(alt_path) <= len(sp["path"]) + 1 or primary_blocked_by_block))
+                    else None
+                )
             if not next_pad or next_pad in used_pads:
                 continue
             if next_pad == just_picked_pad and not primary_blocked_by_block:
@@ -404,7 +423,7 @@ def compute_routing_advisory(
     healthy_arms_count = sum(1 for info in arms.values() if not info["jammed"])
     max_in_flight = max(1, healthy_arms_count - 1)
     in_flight = sum(1 for info in arms.values() if info["holding"] is not None) + sum(
-        1 for b in blocks.values() if b["held_by"] is None and (b["zone"].startswith("pad_") or b["zone"] == "table_loose")
+        1 for b in blocks.values() if b["held_by"] is None and b["zone"].startswith("pad_")
     )
 
     # Priority 3: Pick in-transit / pad / dropped blocks (closest to placement first) before bin picks
@@ -471,7 +490,9 @@ def compute_routing_advisory(
     for aid in extra_held_arms:
         if aid in busy_arms:
             continue
-        for pid in arms[aid]["reachable_pads"]:
+        just_picked_pad = arms[aid]["zone"] if arms[aid]["zone"].startswith("pad_") else None
+        ordered_pads = sorted(arms[aid]["reachable_pads"], key=lambda p: (1 if p == just_picked_pad else 0, p))
+        for pid in ordered_pads:
             if pid not in used_pads and not pads[pid]["occupant_blocks"] and not [
                 x for x in pad_occupants.get(pid, []) if x != aid
             ]:
@@ -521,6 +542,51 @@ def compute_routing_advisory(
             if not info["jammed"] and aid not in busy_arms and info["zone"] not in ("retreat", "home"):
                 wave.append({"arm": aid, "action": "retreat", "reason": "Clear workspace lock"})
                 busy_arms.add(aid)
+        if not wave:
+            blocking_pads = {sp["path"][0]["next_pad"] for sp in slot_plans if len(sp["path"]) > 1 and sp["path"][0]["next_pad"]}
+            waiting_actors = {sp["actor_arm"] for sp in slot_plans}
+            pad_picks = []
+            for pid, pinfo in pads.items():
+                if not pinfo["occupant_blocks"] or pad_occupants.get(pid):
+                    continue
+                bid = pinfo["occupant_blocks"][0]
+                for aid in pinfo["arms"]:
+                    if arms[aid]["jammed"] or aid in busy_arms or arms[aid]["holding"] is not None:
+                        continue
+                    has_alt_empty = any(op != pid and not pads[op]["occupant_blocks"] and not pad_occupants.get(op) for op in arms[aid]["reachable_pads"])
+                    pad_picks.append((0 if has_alt_empty else 1, 0 if pid in blocking_pads else 1, 0 if aid not in waiting_actors else 1, aid, bid, pid))
+            if pad_picks:
+                pad_picks.sort()
+                _, _, _, aid, bid, pid = pad_picks[0]
+                wave.append({"arm": aid, "action": "pick", "block_id": bid, "reason": f"Deadlock break: clear {bid} from {pid}"})
+                busy_arms.add(aid)
+        if not wave:
+            for sp in ordered_slot_plans:
+                if sp["tier"] != 2 or sp["held_by"] is not None:
+                    continue
+                aid = sp["actor_arm"]
+                if aid in busy_arms or arms[aid]["holding"] is not None:
+                    continue
+                if aid != sp["owner_arm"]:
+                    npad = sp["path"][0]["next_pad"]
+                    if npad and pads[npad]["occupant_blocks"]:
+                        continue
+                sbid, ssid = sp["block_id"], sp["slot_id"]
+                wave.append({"arm": aid, "action": "pick", "block_id": sbid, "target_slot": ssid, "reason": f"Deadlock break: pick {sbid} for {ssid}"})
+                busy_arms.add(aid)
+                break
+        if not wave:
+            for aid, info in arms.items():
+                if info["jammed"] or aid in busy_arms or info["holding"] is None:
+                    continue
+                hbid = info["holding"]
+                for pid in info["reachable_pads"]:
+                    if not pads[pid]["occupant_blocks"] and not [x for x in pad_occupants.get(pid, []) if x != aid]:
+                        wave.append({"arm": aid, "action": "handoff", "pad_id": pid, "block_id": hbid, "reason": f"Deadlock break: park {hbid} on {pid}"})
+                        busy_arms.add(aid)
+                        break
+                if wave:
+                    break
         if not wave:
             deadlock_reason = "DEADLOCK: All healthy arms are spatially blocked with no valid move."
 
@@ -679,14 +745,14 @@ Fault classification rules:
    - Else if another healthy route with a spare block exists -> recommended_action = "reroute_ring_spare".
    - Else (this arm owns a required build slot with no substitute) -> recommended_action = "escalate_human".
 2. "grasp_slip":
-   - If dropped block is still reachable by this healthy arm -> recoverable_by_same_arm = true, recommended_action = "retry_same_arm".
+   - Check relevant_blocks[target].reachable_by: if arm_id IS in reachable_by -> recoverable_by_same_arm = true, recommended_action = "retry_same_arm" (do NOT tell peers to retrieve it).
    - Else if reachable by a healthy peer -> recoverable_by_same_arm = false, recommended_action = "pickup_dropped_by_peer".
    - Else -> recommended_action = "reroute_ring_spare".
 3. "gripper_stall" (transient finger stall):
    - recoverable_by_same_arm = true, recommended_action = "retry_same_arm".
 4. "reach_degradation" (max_reach < 0.85 or ik_failed on owned slot):
    - recoverable_by_same_arm = false, recommended_action = "escalate_human".
-5. "placement_drift" (placement_drift != [0, 0] causing off-center place_miss):
+5. "placement_drift" (ONLY if placement_drift != [0, 0]; if drift is [0.0, 0.0], use block_perturbation + repair_perturbed_slot):
    - recoverable_by_same_arm = false, recommended_action = "escalate_human".
 6. "block_perturbation":
    - recoverable_by_same_arm = true, recommended_action = "repair_perturbed_slot".
@@ -710,6 +776,9 @@ def sense_node(state: AssemblyState) -> dict[str, Any]:
     # Clear stale jam diagnosis if operator unjammed an arm
     for aid, info in world["arms"].items():
         if not info["jammed"] and aid in arm_diags and arm_diags[aid].get("fault_category") == "mid_motion_jam":
+            arm_diags.pop(aid, None)
+        _d = info.get("placement_drift") or [0.0, 0.0]
+        if math.hypot(_d[0], _d[1]) <= 0.015 and aid in arm_diags and arm_diags[aid].get("fault_category") == "placement_drift":
             arm_diags.pop(aid, None)
 
     prev_verified = set(state.get("verified_slots") or [])
@@ -1052,7 +1121,9 @@ def safety_gate_node(state: AssemblyState) -> dict[str, Any]:
         diag = arm_diags.get(aid)
         if diag and diag.get("recoverable_by_same_arm") is False and action in ("place", "pick"):
             cat = diag.get("fault_category")
-            if cat in ("reach_degradation", "placement_drift") and action == "place":
+            drift = info.get("placement_drift") or [0.0, 0.0]
+            has_real_drift = math.hypot(drift[0], drift[1]) > 0.015
+            if (cat == "reach_degradation" or (cat == "placement_drift" and has_real_drift)) and action == "place":
                 return _reject(
                     f"DEADLOCK: Blocked repeated 'place' on {aid}; local Diagnostic Agent marked '{cat}' non-recoverable.",
                     deadlock=True,
@@ -1071,7 +1142,7 @@ def safety_gate_node(state: AssemblyState) -> dict[str, Any]:
             binfo = blocks[bid]
             if binfo["held_by"] is not None:
                 return _reject(f"Block '{bid}' is currently held by {binfo['held_by']}.")
-            if bid in verified_blocks or binfo["zone"].startswith("slot:"):
+            if bid in verified_blocks:
                 return _reject(f"VERIFIED BLOCK LOCKED: '{bid}' is already placed in a verified slot—do not pick it.")
             if aid not in binfo["reachable_by"]:
                 return _reject(f"REACH BLOCKED: {aid} cannot reach '{bid}' at {binfo['pos']}.")
@@ -1362,7 +1433,11 @@ def make_arm_diagnose_node(llm: ChatOpenAI):
         elif ft == "grasp_slip":
             tb = world["blocks"].get(failure.get("target") or "", {})
             can_retry = aid in tb.get("reachable_by", [aid])
-            diag_dict.update({"fault_category": "grasp_slip", "recoverable_by_same_arm": can_retry, "recommended_action": "retry_same_arm" if can_retry else "pickup_dropped_by_peer"})
+            diag_dict.update({"fault_category": "grasp_slip", "recoverable_by_same_arm": can_retry, "recommended_action": "retry_same_arm" if can_retry else "pickup_dropped_by_peer", "summary": f"{aid} slipped block; retry pick directly." if can_retry else f"{aid} slipped block out of reach; peer pickup needed."})
+        elif ("PLACE MISS" in err_s or ft == "place_miss") and math.hypot(*(ainfo.get("placement_drift") or [0.0, 0.0])) <= 0.015:
+            diag_dict.update({"fault_category": "block_perturbation", "recoverable_by_same_arm": True, "recommended_action": "repair_perturbed_slot", "summary": f"{aid} had zero-drift place miss; re-seat slot."})
+        if ft in ("gripper_stall", "grasp_missed") or "GRASP MISSED" in err_s:
+            diag_dict["summary"] = f"{aid} had transient grasp fault; retry pick directly."
         print(
             f"  [{aid.upper()} DIAGNOSTIC AGENT] category={diag_dict['fault_category']} | "
             f"recoverable={diag_dict['recoverable_by_same_arm']} | action={diag_dict['recommended_action']}"

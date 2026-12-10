@@ -270,8 +270,9 @@ class AssemblyHUD:
             unlocked = s.get("unlocked", False)
             bg = "#166534" if st == "verified" else ("#1d4ed8" if unlocked else "#334155")
             txt = f"{s['slot_id']} ({s['color'][0].upper()})"
+            cols = 6 if total > 16 else 4
             tk.Label(self.slots_frame, text=txt, bg=bg, fg="white", font=("Consolas", 8), padx=5, pady=2).grid(
-                row=i // 4, column=i % 4, padx=2, pady=2, sticky="ew"
+                row=i // cols, column=i % cols, padx=2, pady=2, sticky="ew"
             )
 
         arms = world.get("arms", {})
@@ -373,7 +374,7 @@ class AssemblyHUD:
             self.thread_counter += 1
             config = {
                 "configurable": {"thread_id": f"hud_{self.thread_counter}"},
-                "recursion_limit": 400,
+                "recursion_limit": 900,
             }
             init_state = make_initial_state("Build the target blueprint and recover from any faults.", world)
 
@@ -494,7 +495,7 @@ def run_benchmark(
                 world = sim_get("/state")
                 total_slots = len(world.get("blueprint", []))
                 init_state = make_initial_state("Build the target blueprint and recover from any faults.", world)
-                config = {"configurable": {"thread_id": f"bench_{run_idx}"}, "recursion_limit": 650}
+                config = {"configurable": {"thread_id": f"bench_{run_idx}"}, "recursion_limit": 1600}
 
                 t0 = time.time()
                 waves = 0

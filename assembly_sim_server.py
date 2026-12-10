@@ -79,7 +79,7 @@ def log_sim_event(event: str, details: dict[str, Any]) -> None:
         f.write(json.dumps(record) + "\n")
 
 
-def build_layout(num_arms: int) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+def build_layout(num_arms: int, blocks_per_arm: int = BLOCKS_PER_ARM) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Return (arms_cfg, pads_cfg, columns_cfg) for 2, 3, or 4 arms."""
     if num_arms == 4:
         arm_specs = [
@@ -172,7 +172,9 @@ def build_layout(num_arms: int) -> tuple[dict[str, Any], dict[str, Any], dict[st
         theta = math.atan2(bx, -by)
         c, s = math.cos(theta), math.sin(theta)
         bin_positions = []
-        bin_offsets = [(-0.16, -0.34), (0.16, -0.34), (-0.14, -0.52)] if num_arms == 6 else LOCAL_BIN_OFFSETS
+        hex_offsets = [(-0.16, -0.34), (0.16, -0.34), (-0.14, -0.52), (0.14, -0.52), (-0.20, -0.68), (0.20, -0.68)]
+        std_offsets = list(LOCAL_BIN_OFFSETS) + [(-0.18, -0.44), (0.18, -0.44), (-0.20, -0.62)]
+        bin_offsets = (hex_offsets if num_arms == 6 else std_offsets)[:blocks_per_arm]
         for lx, ly in bin_offsets:
             wx = bx + c * lx - s * ly
             wy = by + s * lx + c * ly
@@ -215,8 +217,8 @@ def build_workcell_xml(
 
     # Central build platform outline
     platform_geom = (
-        '    <geom name="build_platform" type="box" pos="0 0 0.0006" '
-        'size="0.16 0.16 0.0006" rgba="0.85 0.88 0.92 0.14" contype="0" conaffinity="0"/>'
+        f'    <geom name="build_platform" type="box" pos="0 0 0.0006" '
+        f'size="{0.19 if len(arms_cfg) >= 6 else 0.16} {0.19 if len(arms_cfg) >= 6 else 0.16} 0.0006" rgba="0.85 0.88 0.92 0.14" contype="0" conaffinity="0"/>'
     )
 
     block_bodies = []
@@ -333,10 +335,12 @@ class AssemblyWorkcell:
         num_arms: int = 4,
         blueprint: dict[str, Any] | None = None,
         step_delay: float = 0.0,
+        blocks_per_arm: int = BLOCKS_PER_ARM,
     ) -> None:
         self.num_arms = num_arms
+        self.blocks_per_arm = blocks_per_arm
         self.step_delay = step_delay
-        self.arms_cfg, self.pads_cfg, self.columns_cfg = build_layout(num_arms)
+        self.arms_cfg, self.pads_cfg, self.columns_cfg = build_layout(num_arms, blocks_per_arm=blocks_per_arm)
 
         self.blocks_cfg: dict[str, dict[str, Any]] = {}
         for aid, ainfo in self.arms_cfg.items():
@@ -428,16 +432,28 @@ class AssemblyWorkcell:
     def _index_blueprint(self, bp: dict[str, Any]) -> None:
         self.slot_map = {}
         for slot in bp.get("slots", []):
-            col = slot["column"]
-            if col not in self.columns_cfg:
+            col = slot.get("column", "custom")
+            if slot.get("xy") is not None:
+                cx, cy = float(slot["xy"][0]), float(slot["xy"][1])
+            elif col in self.columns_cfg:
+                cx, cy = self.columns_cfg[col]["xy"]
+            else:
                 raise ValueError(f"Blueprint column '{col}' does not exist in {self.num_arms}-arm layout.")
-            cx, cy = self.columns_cfg[col]["xy"]
+            if slot.get("owner_arm") is not None:
+                owner = str(slot["owner_arm"])
+                if owner not in self.arms_cfg:
+                    raise ValueError(f"Blueprint owner_arm '{owner}' does not exist in {self.num_arms}-arm layout.")
+            elif col in self.columns_cfg:
+                owner = self.columns_cfg[col]["owner"]
+            else:
+                owner = min(self.arms_cfg, key=lambda a: math.hypot(self.arms_cfg[a]["base_pos"][0]-cx, self.arms_cfg[a]["base_pos"][1]-cy))
             layer = int(slot["layer"])
             tz = BLOCK_HALF + (layer - 1) * BLOCK_SIZE
             enriched = {
                 **slot,
+                "column": col,
                 "target_pos": [round(cx, 4), round(cy, 4), round(tz, 4)],
-                "owner_arm": self.columns_cfg[col]["owner"],
+                "owner_arm": owner,
             }
             self.slot_map[slot["slot_id"]] = enriched
 
@@ -1064,7 +1080,7 @@ class AssemblyWorkcell:
                     pos = self._get_block_pos(bid)
                     xy_err = math.hypot(pos[0] - tx, pos[1] - ty)
                     z_err = abs(pos[2] - tz)
-                    if xy_err < 0.028 and z_err < 0.020 and self._get_block_speed(bid) < 0.08:
+                    if xy_err < 0.016 and z_err < 0.020 and self._get_block_speed(bid) < 0.08:
                         if xy_err < best_xy:
                             best_xy = xy_err
                             best_bid = bid
@@ -1249,8 +1265,10 @@ def make_handler(workcell: AssemblyWorkcell):
                         return
                     # Validate columns before queueing
                     for slot in bp.get("slots", []):
-                        if slot["column"] not in workcell.columns_cfg:
-                            raise ValueError(f"Unknown column '{slot['column']}'")
+                        if slot.get("xy") is None and slot.get("column") not in workcell.columns_cfg:
+                            raise ValueError(f"Unknown column '{slot.get('column')}'")
+                        if slot.get("owner_arm") is not None and slot["owner_arm"] not in workcell.arms_cfg:
+                            raise ValueError(f"Unknown owner_arm '{slot['owner_arm']}'")
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, 400)
                     return
@@ -1274,6 +1292,7 @@ def make_handler(workcell: AssemblyWorkcell):
 def main() -> None:
     parser = argparse.ArgumentParser(description="Multi-Arm Block Assembly MuJoCo REST Server.")
     parser.add_argument("--arms", type=int, default=4, choices=(2, 3, 4, 6), help="Number of robot arms (default: 4).")
+    parser.add_argument("--blocks-per-arm", type=int, default=BLOCKS_PER_ARM, choices=(3, 4, 5, 6), help="Supply blocks per arm/color (default: 3).")
     parser.add_argument("--blueprint", type=str, default="", help="Path to blueprint JSON (e.g. blueprints/tower8.json).")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--viewer", action="store_true", help="Open interactive 3D MuJoCo viewer.")
@@ -1290,12 +1309,13 @@ def main() -> None:
         num_arms=args.arms,
         blueprint=bp,
         step_delay=0.005 if args.viewer else 0.0,
+        blocks_per_arm=args.blocks_per_arm,
     )
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(workcell))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print(
         f"[MUJOCO ASSEMBLY] {args.arms}-arm server on http://127.0.0.1:{args.port} "
-        f"(blueprint={workcell.blueprint.get('name')}, viewer={args.viewer})"
+        f"(blueprint={workcell.blueprint.get('name')}, blocks/arm={args.blocks_per_arm}, viewer={args.viewer})"
     )
 
     if args.viewer:

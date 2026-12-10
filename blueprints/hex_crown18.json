@@ -1,0 +1,126 @@
+{
+  "name": "hex_crown18",
+  "description": "18-block 4-tier alternating hex crown (0 spares, 39 relay hops)",
+  "slots": [
+    {
+      "slot_id": "c1_L1",
+      "column": "c1",
+      "layer": 1,
+      "color": "yellow"
+    },
+    {
+      "slot_id": "c1_L2",
+      "column": "c1",
+      "layer": 2,
+      "color": "green",
+      "depends_on": "c1_L1"
+    },
+    {
+      "slot_id": "c1_L3",
+      "column": "c1",
+      "layer": 3,
+      "color": "purple",
+      "depends_on": "c1_L2"
+    },
+    {
+      "slot_id": "c1_L4",
+      "column": "c1",
+      "layer": 4,
+      "color": "blue",
+      "depends_on": "c1_L3"
+    },
+    {
+      "slot_id": "c2_L1",
+      "column": "c2",
+      "layer": 1,
+      "color": "purple"
+    },
+    {
+      "slot_id": "c2_L2",
+      "column": "c2",
+      "layer": 2,
+      "color": "orange",
+      "depends_on": "c2_L1"
+    },
+    {
+      "slot_id": "c3_L1",
+      "column": "c3",
+      "layer": 1,
+      "color": "orange"
+    },
+    {
+      "slot_id": "c3_L2",
+      "column": "c3",
+      "layer": 2,
+      "color": "purple",
+      "depends_on": "c3_L1"
+    },
+    {
+      "slot_id": "c3_L3",
+      "column": "c3",
+      "layer": 3,
+      "color": "red",
+      "depends_on": "c3_L2"
+    },
+    {
+      "slot_id": "c3_L4",
+      "column": "c3",
+      "layer": 4,
+      "color": "yellow",
+      "depends_on": "c3_L3"
+    },
+    {
+      "slot_id": "c4_L1",
+      "column": "c4",
+      "layer": 1,
+      "color": "red"
+    },
+    {
+      "slot_id": "c4_L2",
+      "column": "c4",
+      "layer": 2,
+      "color": "blue",
+      "depends_on": "c4_L1"
+    },
+    {
+      "slot_id": "c5_L1",
+      "column": "c5",
+      "layer": 1,
+      "color": "blue"
+    },
+    {
+      "slot_id": "c5_L2",
+      "column": "c5",
+      "layer": 2,
+      "color": "red",
+      "depends_on": "c5_L1"
+    },
+    {
+      "slot_id": "c5_L3",
+      "column": "c5",
+      "layer": 3,
+      "color": "green",
+      "depends_on": "c5_L2"
+    },
+    {
+      "slot_id": "c5_L4",
+      "column": "c5",
+      "layer": 4,
+      "color": "orange",
+      "depends_on": "c5_L3"
+    },
+    {
+      "slot_id": "c6_L1",
+      "column": "c6",
+      "layer": 1,
+      "color": "green"
+    },
+    {
+      "slot_id": "c6_L2",
+      "column": "c6",
+      "layer": 2,
+      "color": "yellow",
+      "depends_on": "c6_L1"
+    }
+  ]
+}
