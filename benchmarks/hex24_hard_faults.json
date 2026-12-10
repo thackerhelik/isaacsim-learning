@@ -1,0 +1,44 @@
+[
+  {
+    "scenario": "mid_motion_jam_arm3",
+    "completed": true,
+    "verified_at_interrupt": 11,
+    "final_verified": 24,
+    "total_slots": 24,
+    "interventions": 1,
+    "repairs": "unjam:arm_3",
+    "waves": 66,
+    "mean_xy_err_mm": 0.67,
+    "wall_time_s": 175.34,
+    "status": "completed",
+    "interrupt_reason": "TOPOLOGICAL DEADLOCK: No feasible remaining actions. gate_n_L1: No healthy path exists to deliver a 'green' block to arm_4 for gate_n_L1.; t"
+  },
+  {
+    "scenario": "placement_drift_arm2",
+    "completed": true,
+    "verified_at_interrupt": 21,
+    "final_verified": 24,
+    "total_slots": 24,
+    "interventions": 1,
+    "repairs": "recalibrate:arm_2",
+    "waves": 67,
+    "mean_xy_err_mm": 0.67,
+    "wall_time_s": 182.26,
+    "status": "completed",
+    "interrupt_reason": "Routing advisory indicates a topological deadlock where arm_2 cannot reliably place at t2_L1 due to placement drift exceeding autonomous rep"
+  },
+  {
+    "scenario": "reach_degradation_arm4",
+    "completed": true,
+    "verified_at_interrupt": 11,
+    "final_verified": 24,
+    "total_slots": 24,
+    "interventions": 1,
+    "repairs": "restore_reach:arm_4",
+    "waves": 76,
+    "mean_xy_err_mm": 0.67,
+    "wall_time_s": 183.64,
+    "status": "completed",
+    "interrupt_reason": "Routing advisory explicitly identifies a TOPOLOGICAL DEADLOCK where no feasible actions exist due to arm_4's critical reach degradation prev"
+  }
+]

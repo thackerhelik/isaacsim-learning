@@ -263,8 +263,7 @@ def compute_routing_advisory(
                 if path is None:
                     path = _shortest_arm_path(adj, held_by, owner)
                 if path is not None:
-                    next_p = path[0][1] if len(path) > 1 else None
-                    next_blocked = 1 if (next_p and pads[next_p]["occupant_blocks"]) else 0
+                    next_blocked = sum(1 for _, _p in path if _p and pads[_p]["occupant_blocks"])
                     candidates.append((0, next_blocked, len(path), 0, bid, held_by, path))
                 continue
 
@@ -282,8 +281,7 @@ def compute_routing_advisory(
                     continue
                 path = _shortest_arm_path(adj, start_a, owner, blocked_first_pad=blocked_pad)
                 if path is not None:
-                    next_p = path[0][1] if len(path) > 1 else None
-                    next_blocked = 1 if (next_p and pads[next_p]["occupant_blocks"]) else 0
+                    next_blocked = sum(1 for _, _p in path if _p and pads[_p]["occupant_blocks"])
                     busy_hand = 1 if arms[start_a]["holding"] is not None else 0
                     candidates.append((tier, next_blocked, len(path), busy_hand, bid, start_a, path))
 
@@ -375,7 +373,7 @@ def compute_routing_advisory(
                 build_zone_used = True
 
     # Priority 2: Handoff held block to next empty pad along its healthy route
-    for sp in slot_plans:
+    for sp in sorted(slot_plans, key=lambda x: (len(x["path"]), x["slot_id"])):
         aid = sp["actor_arm"]
         if aid in busy_arms:
             continue
@@ -383,6 +381,7 @@ def compute_routing_advisory(
             just_picked_pad = arms[aid]["zone"] if arms[aid]["zone"].startswith("pad_") else None
             primary_pad = sp["path"][0]["next_pad"]
             primary_blocked_by_block = bool(primary_pad and pads[primary_pad]["occupant_blocks"])
+            owner_swap = bool(primary_blocked_by_block and any(s2["owner_arm"] == aid and s2["block_zone"] == primary_pad for s2 in slot_plans))
             next_pad = primary_pad
             if (
                 not next_pad
@@ -394,12 +393,12 @@ def compute_routing_advisory(
                 alt_path = _shortest_arm_path(adj, aid, sp["owner_arm"], blocked_first_pad=next_pad)
                 next_pad = (
                     alt_path[0][1]
-                    if (alt_path and len(alt_path) > 1 and (len(alt_path) <= len(sp["path"]) + 1 or primary_blocked_by_block))
+                    if (alt_path and len(alt_path) > 1 and (len(alt_path) <= len(sp["path"]) + 1 or owner_swap))
                     else None
                 )
             if not next_pad or next_pad in used_pads:
                 continue
-            if next_pad == just_picked_pad and not primary_blocked_by_block:
+            if next_pad == just_picked_pad:
                 continue
             if pads[next_pad]["occupant_blocks"]:
                 continue
@@ -421,7 +420,7 @@ def compute_routing_advisory(
 
     # Ring-buffer capacity: keep at least 1 healthy arm/pad free to prevent circular gridlock
     healthy_arms_count = sum(1 for info in arms.values() if not info["jammed"])
-    max_in_flight = max(1, healthy_arms_count - 1)
+    max_in_flight = max(1, healthy_arms_count - 2)
     in_flight = sum(1 for info in arms.values() if info["holding"] is not None) + sum(
         1 for b in blocks.values() if b["held_by"] is None and b["zone"].startswith("pad_")
     )
@@ -429,23 +428,26 @@ def compute_routing_advisory(
     # Priority 3: Pick in-transit / pad / dropped blocks (closest to placement first) before bin picks
     detour_used = False
     ordered_slot_plans = sorted(slot_plans, key=lambda sp: (len(sp["path"]), sp["slot_id"]))
-    for tier_target in (1, 2):
-        for sp in ordered_slot_plans:
+    tier2_plans = sorted(slot_plans, key=lambda sp: (-len(sp["path"]), sp["slot_id"]))
+    pads_reserved_next = set(used_pads)
+    pads_being_emptied = set()
+    incoming_owners = {sp["owner_arm"] for sp in slot_plans if (sp["held_by"] is not None or sp["tier"] == 1) and len(sp["path"]) == 2}
+    for tier_target in (1, 1, 1, 2):
+        for sp in (ordered_slot_plans if tier_target == 1 else tier2_plans):
             if sp["tier"] != tier_target or sp["held_by"] is not None:
                 continue
             aid = sp["actor_arm"]
             if aid in busy_arms or arms[aid]["holding"] is not None:
                 continue
-            if tier_target == 2 and aid != sp["owner_arm"] and in_flight >= max_in_flight:
+            if tier_target == 2 and aid != sp["owner_arm"] and (in_flight >= max_in_flight or aid in incoming_owners):
                 continue
             if sp.get("is_detour") and detour_used:
                 continue
 
             # Never pick a relay block (from pad or bin) if its destination pad is occupied or being filled now
-            if aid != sp["owner_arm"]:
-                next_pad = sp["path"][0]["next_pad"]
-                if next_pad and (pads[next_pad]["occupant_blocks"] or next_pad in used_pads):
-                    continue
+            next_pad = sp["path"][0]["next_pad"] if aid != sp["owner_arm"] else None
+            if next_pad and ((pads[next_pad]["occupant_blocks"] and next_pad not in pads_being_emptied) or next_pad in pads_reserved_next):
+                continue
 
             bid = sp["block_id"]
             bzone = sp["block_zone"]
@@ -470,6 +472,7 @@ def compute_routing_advisory(
                 if other_on_pad:
                     continue
                 used_pads.add(bzone)
+                pads_being_emptied.add(bzone)
 
             wave.append(
                 {
@@ -481,10 +484,14 @@ def compute_routing_advisory(
                 }
             )
             busy_arms.add(aid)
+            if next_pad:
+                pads_reserved_next.add(next_pad)
             if sp.get("is_detour"):
                 detour_used = True
             if tier_target == 2:
                 in_flight += 1
+
+    _can_reach_pad = lambda a, p: math.hypot(pads[p]["pos"][0] - arms[a]["base_pos"][0], pads[p]["pos"][1] - arms[a]["base_pos"][1]) <= arms[a]["max_reach"]
 
     # Priority 4: Park any unassigned held block onto an empty pad if possible
     for aid in extra_held_arms:
@@ -493,7 +500,7 @@ def compute_routing_advisory(
         just_picked_pad = arms[aid]["zone"] if arms[aid]["zone"].startswith("pad_") else None
         ordered_pads = sorted(arms[aid]["reachable_pads"], key=lambda p: (1 if p == just_picked_pad else 0, p))
         for pid in ordered_pads:
-            if pid not in used_pads and not pads[pid]["occupant_blocks"] and not [
+            if _can_reach_pad(aid, pid) and pid not in used_pads and not pads[pid]["occupant_blocks"] and not [
                 x for x in pad_occupants.get(pid, []) if x != aid
             ]:
                 wave.append(
@@ -551,10 +558,10 @@ def compute_routing_advisory(
                     continue
                 bid = pinfo["occupant_blocks"][0]
                 for aid in pinfo["arms"]:
-                    if arms[aid]["jammed"] or aid in busy_arms or arms[aid]["holding"] is not None:
+                    if arms[aid]["jammed"] or aid in busy_arms or arms[aid]["holding"] is not None or not _can_reach_pad(aid, pid):
                         continue
-                    has_alt_empty = any(op != pid and not pads[op]["occupant_blocks"] and not pad_occupants.get(op) for op in arms[aid]["reachable_pads"])
-                    pad_picks.append((0 if has_alt_empty else 1, 0 if pid in blocking_pads else 1, 0 if aid not in waiting_actors else 1, aid, bid, pid))
+                    has_alt_empty = any(op != pid and _can_reach_pad(aid, op) and not pads[op]["occupant_blocks"] and not pad_occupants.get(op) for op in arms[aid]["reachable_pads"])
+                    pad_picks.append((0 if pid in blocking_pads else 1, 0 if has_alt_empty else 1, 0 if aid not in waiting_actors else 1, aid, bid, pid))
             if pad_picks:
                 pad_picks.sort()
                 _, _, _, aid, bid, pid = pad_picks[0]
@@ -581,7 +588,7 @@ def compute_routing_advisory(
                     continue
                 hbid = info["holding"]
                 for pid in info["reachable_pads"]:
-                    if not pads[pid]["occupant_blocks"] and not [x for x in pad_occupants.get(pid, []) if x != aid]:
+                    if _can_reach_pad(aid, pid) and not pads[pid]["occupant_blocks"] and not [x for x in pad_occupants.get(pid, []) if x != aid]:
                         wave.append({"arm": aid, "action": "handoff", "pad_id": pid, "block_id": hbid, "reason": f"Deadlock break: park {hbid} on {pid}"})
                         busy_arms.add(aid)
                         break
@@ -779,6 +786,8 @@ def sense_node(state: AssemblyState) -> dict[str, Any]:
             arm_diags.pop(aid, None)
         _d = info.get("placement_drift") or [0.0, 0.0]
         if math.hypot(_d[0], _d[1]) <= 0.015 and aid in arm_diags and arm_diags[aid].get("fault_category") == "placement_drift":
+            arm_diags.pop(aid, None)
+        if info.get("max_reach", 1.0) >= 0.85 and aid in arm_diags and arm_diags[aid].get("fault_category") == "reach_degradation":
             arm_diags.pop(aid, None)
 
     prev_verified = set(state.get("verified_slots") or [])
@@ -1322,7 +1331,8 @@ def verify_wave_node(state: AssemblyState) -> dict[str, Any]:
 
         if ok:
             print(f"  [VERIFY] OK -> {aid} completed {action}({record['target']})")
-            if aid in state.get("arm_diagnostics", {}):
+            prev_diag = state.get("arm_diagnostics", {}).get(aid)
+            if prev_diag and prev_diag.get("fault_category") not in ("placement_drift", "reach_degradation", "mid_motion_jam"):
                 resolved_diags[aid] = {
                     "fault_category": "resolved",
                     "recoverable_by_same_arm": True,

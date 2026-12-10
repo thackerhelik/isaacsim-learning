@@ -1,0 +1,34 @@
+[
+  {
+    "blueprint": "hex_arch24",
+    "profile": "noisy_0.0_0.0_0.0",
+    "seed": 0,
+    "completed": true,
+    "autonomous": true,
+    "operator_interventions": 0,
+    "verified_slots": 24,
+    "total_slots": 24,
+    "waves": 54,
+    "arm_actions": 157,
+    "faults_injected": 0,
+    "mean_xy_err_mm": 0.67,
+    "wall_time_s": 163.7,
+    "status": "completed"
+  },
+  {
+    "blueprint": "hex_ziggurat24",
+    "profile": "noisy_0.0_0.0_0.0",
+    "seed": 0,
+    "completed": true,
+    "autonomous": true,
+    "operator_interventions": 0,
+    "verified_slots": 24,
+    "total_slots": 24,
+    "waves": 60,
+    "arm_actions": 162,
+    "faults_injected": 0,
+    "mean_xy_err_mm": 0.65,
+    "wall_time_s": 168.94,
+    "status": "completed"
+  }
+]

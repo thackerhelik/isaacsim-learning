@@ -1,0 +1,7 @@
+blueprint,profile,seed,completed,autonomous,operator_interventions,verified_slots,total_slots,waves,arm_actions,faults_injected,mean_xy_err_mm,wall_time_s,status
+hex_arch24,noisy_0.12_0.12_0.08,42,True,True,0,24,24,87,197,30,3.25,255.79,completed
+hex_arch24,noisy_0.12_0.12_0.08,43,True,True,0,24,24,82,205,33,2.05,269.38,completed
+hex_arch24,noisy_0.12_0.12_0.08,44,True,True,0,24,24,82,202,35,3.32,268.33,completed
+hex_ziggurat24,noisy_0.12_0.12_0.08,42,True,True,0,24,24,72,194,29,2.75,246.23,completed
+hex_ziggurat24,noisy_0.12_0.12_0.08,43,True,True,0,24,24,78,205,44,2.81,276.14,completed
+hex_ziggurat24,noisy_0.12_0.12_0.08,44,True,True,0,24,24,107,250,48,3.89,354.73,completed
